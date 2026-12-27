@@ -1,12 +1,12 @@
 # F-Work Backend
 
-ASP.NET Core Web API, EF Core, PostgreSQL. Đọc [ARCHITECTURE.md](ARCHITECTURE.md) trước khi viết code.
+ASP.NET Core Web API, EF Core, PostgreSQL. Read [ARCHITECTURE.md](ARCHITECTURE.md) (Vietnamese) before writing code.
 
-> Repo hiện mới có khung thư mục, **chưa có project .NET**. Làm bước dưới một lần rồi xóa mục này.
+> This repo currently contains only the folder structure, **no .NET projects yet**. Run the step below once, then delete this section.
 
-## Khởi tạo solution (một lần)
+## Create the solution (once)
 
-Cần .NET 10 SDK. Chạy ở thư mục gốc của repo:
+Requires the .NET 10 SDK. Run from the repo root:
 
 ```bash
 dotnet new sln -n FWork --format sln
@@ -23,9 +23,9 @@ dotnet add FWork.Service.Test reference FWork.API FWork.Service FWork.Repository
 dotnet build
 ```
 
-Sau đó xóa code mẫu (`WeatherForecast*`, `Class1.cs`, `UnitTest1.cs`).
+Then delete the sample code (`WeatherForecast*`, `Class1.cs`, `UnitTest1.cs`).
 
-## Chạy hằng ngày
+## Daily commands
 
 ```bash
 dotnet build
@@ -33,10 +33,10 @@ dotnet test
 dotnet run --project FWork.API
 ```
 
-Tạo migration:
+Create a migration:
 
 ```bash
-dotnet ef migrations add <TenMigration> --project FWork.Repository --startup-project FWork.API
+dotnet ef migrations add <MigrationName> --project FWork.Repository --startup-project FWork.API
 ```
 
-Mật khẩu database và API key để trong `.env` hoặc `dotnet user-secrets`, không đưa lên Git.
+Keep database passwords and API keys in `.env` or `dotnet user-secrets`. Never commit them.
