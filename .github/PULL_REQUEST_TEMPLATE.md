@@ -1,21 +1,21 @@
-## Việc đã làm
+## What changed
 
--
+- 
 
 Closes #
 
-## Tài liệu liên quan
+## Related documents
 
 UC: · BR:
 
-## Đã kiểm tra
+## Checks
 
-- [ ] `dotnet build` và `dotnet test` đạt
-- [ ] Đã chạy các ST:
-- [ ] API kiểm tra cả vai trò và quyền sở hữu
-- [ ] API đổi thì đã cập nhật `api-contract/` và báo FE
-- [ ] Không có `.env`, API key hay dữ liệu người thật
+- [ ] `dotnet build` and `dotnet test` pass
+- [ ] STs run: 
+- [ ] The API checks both role and ownership
+- [ ] If the API changed, `api-contract/` is updated and FE is informed
+- [ ] No `.env`, API keys or real people's data
 
 ## Migration
 
-Có / Không. Nếu có: có xóa hoặc làm mất dữ liệu không?
+Yes / No. If yes: does it delete or lose any data?
