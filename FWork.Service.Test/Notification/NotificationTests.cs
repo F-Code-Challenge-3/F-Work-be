@@ -8,15 +8,33 @@ using FWork.Repository.Enum;
 using FWork.Service.JwtService;
 using FWork.Service.NotificationService;
 using FWork.Service.Test.Common;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using Notifications = FWork.Service.NotificationService;
 
 namespace FWork.Service.Test.Notification;
+
+public sealed class ThrowingRealtimeService : Notifications.INotificationRealtimeService
+{
+    public Task PushAsync(Guid accountId, Notifications.Response.NotificationItem notification, CancellationToken ct = default)
+        => throw new InvalidOperationException("SignalR down");
+}
+
+public sealed class RecordingRealtimeService : Notifications.INotificationRealtimeService
+{
+    public List<(Guid AccountId, Notifications.Response.NotificationItem Item)> Sent { get; } = [];
+
+    public Task PushAsync(Guid accountId, Notifications.Response.NotificationItem notification, CancellationToken ct = default)
+    {
+        Sent.Add((accountId, notification));
+        return Task.CompletedTask;
+    }
+}
 
 public sealed class NotificationTests
 {
@@ -195,37 +213,48 @@ public sealed class NotificationTests
         Assert.True(list.GetProperty("items")[0].GetProperty("isRead").GetBoolean());
     }
 
+    [Fact]
+    public async Task TryPushManyAsync_sends_each_notification_to_its_own_account()
+    {
+        await using var db = TestDbFactory.CreateInMemory();
+        var realtime = new RecordingRealtimeService();
+        var service = new Notifications.Service(db, realtime, NullLogger<Notifications.Service>.Instance);
+        var first = service.Stage(Guid.NewGuid(), RoleType.CANDIDATE, NotificationType.IDENTITY_APPROVED);
+        var second = service.Stage(Guid.NewGuid(), RoleType.RECRUITER, NotificationType.JOB_APPROVED);
+
+        await service.TryPushManyAsync([first, second]);
+
+        Assert.Equal([(first.AccountId, first.Payload), (second.AccountId, second.Payload)], realtime.Sent);
+    }
+
+    [Fact]
+    public async Task TryPushAsync_SwallowsRealtimeErrors()
+    {
+        await using var db = TestDbFactory.CreateInMemory();
+        var service = new Notifications.Service(db, new ThrowingRealtimeService(), NullLogger<Notifications.Service>.Instance);
+        var pending = service.Stage(Guid.NewGuid(), RoleType.RECRUITER, NotificationType.JOB_APPROVED);
+        await db.SaveChangesAsync();
+
+        await service.TryPushAsync(pending, CancellationToken.None);
+    }
+
     [PostgresFact]
     public async Task Staged_notification_rolls_back_with_business_transaction_and_persists_on_commit()
     {
-        var adminConnBuilder = new NpgsqlConnectionStringBuilder(PostgresFactAttribute.ConnectionString!);
-        var testDbName = $"fwork_notif_test_{Guid.NewGuid():N}";
-        var testConnBuilder = new NpgsqlConnectionStringBuilder(adminConnBuilder.ConnectionString)
+        var connection = new NpgsqlConnectionStringBuilder(PostgresFactAttribute.ConnectionString)
         {
-            Database = testDbName
-        };
-
-        await using (var adminConn = new NpgsqlConnection(adminConnBuilder.ConnectionString))
-        {
-            await adminConn.OpenAsync();
-            await using var createCmd = adminConn.CreateCommand();
-            createCmd.CommandText = $"CREATE DATABASE \"{testDbName}\"";
-            await createCmd.ExecuteNonQueryAsync();
-        }
+            Database = $"fwork_notif_test_{Guid.NewGuid():N}"
+        }.ConnectionString;
+        await using var testDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
 
         try
         {
+            await testDb.Database.MigrateAsync();
             using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
-                .UseSetting("ConnectionStrings:Default", testConnBuilder.ConnectionString)
+                .UseSetting("ConnectionStrings:Default", connection)
                 .UseSetting("FrontendUrl", TestFrontendUrl)
                 .UseSetting("Seed:Enabled", "false")
                 .UseSetting("Jwt:SecretKey", TestJwtSecret));
-
-            using (var initScope = factory.Services.CreateScope())
-            {
-                var db = initScope.ServiceProvider.GetRequiredService<AppDbContext>();
-                await db.Database.MigrateAsync();
-            }
 
             var (owner, token) = await SeedAccountWithTokenAsync(factory.Services, "tx@example.com", [RoleType.CANDIDATE]);
 
@@ -268,16 +297,7 @@ public sealed class NotificationTests
         }
         finally
         {
-            using (var testConn = new NpgsqlConnection(testConnBuilder.ConnectionString))
-            {
-                NpgsqlConnection.ClearPool(testConn);
-            }
-
-            await using var adminConn = new NpgsqlConnection(adminConnBuilder.ConnectionString);
-            await adminConn.OpenAsync();
-            await using var dropCmd = adminConn.CreateCommand();
-            dropCmd.CommandText = $"DROP DATABASE IF EXISTS \"{testDbName}\" WITH (FORCE)";
-            await dropCmd.ExecuteNonQueryAsync();
+            await testDb.Database.EnsureDeletedAsync();
         }
     }
 }

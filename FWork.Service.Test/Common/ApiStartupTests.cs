@@ -1,16 +1,24 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using FluentValidation;
 using FWork.API.Controllers;
 using FWork.API.Extensions;
 using FWork.API.Models;
+using FWork.Repository;
+using FWork.Repository.Entities;
 using FWork.Repository.Enum;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace FWork.Service.Test.Common;
 
@@ -21,7 +29,7 @@ public class ApiStartupTests(WebApplicationFactory<Program> factory) : IClassFix
     // Các test này không mở kết nối, nên không cần database thật.
     private readonly HttpClient client = factory
         .WithWebHostBuilder(host => host
-            .UseSetting("Jwt:SecretKey", "test-secret-key-with-at-least-32-characters")
+            .UseSetting("Jwt:SecretKey", Guid.NewGuid().ToString("N"))
             .UseSetting("ConnectionStrings:Default", "Host=localhost")
             .UseSetting("FrontendUrl", FrontendUrl)
             .UseSetting("Seed:Enabled", "false")
@@ -140,6 +148,56 @@ public class ApiStartupTests(WebApplicationFactory<Program> factory) : IClassFix
 
         Assert.Equal(isAllowed, response.Headers.Contains("Access-Control-Allow-Origin"));
         Assert.Equal(isAllowed, response.Headers.Contains("Access-Control-Allow-Credentials"));
+    }
+
+    [Fact]
+    public async Task Hub_token_in_the_address_is_not_logged()
+    {
+        var lines = new LogLines();
+        using var server = factory.WithWebHostBuilder(host => host
+            .UseSetting("Jwt:SecretKey", Guid.NewGuid().ToString("N"))
+            .UseSetting("ConnectionStrings:Default", "Host=localhost")
+            .UseSetting("Seed:Enabled", "false")
+            .UseSetting("Logging:LogLevel:Microsoft.AspNetCore", "Information")
+            .ConfigureLogging(logging => logging.AddProvider(lines)));
+
+        await server.CreateClient().GetAsync("/hubs/notifications?access_token=secret-token");
+
+        Assert.NotEmpty(lines);
+        Assert.DoesNotContain(lines, line => line.Contains("secret-token"));
+    }
+
+    private sealed class LogLines : ConcurrentQueue<string>, ILoggerProvider, ILogger
+    {
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Enqueue(formatter(state, exception));
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task Seed_on_a_server_only_creates_the_first_admin()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
+        builder.Configuration["Seed:AdminEmail"] = "Quan.Tri@example.com";
+        builder.Services.AddDbContext<AppDbContext>(options => options.UseInMemoryDatabase("first-admin"));
+        await using var app = builder.Build();
+
+        app.Configuration["Seed:AdminPassword"] = "ngan";
+        await Assert.ThrowsAsync<ValidationException>(() => app.RunFWorkAsync(["seed"]));
+
+        app.Configuration["Seed:AdminPassword"] = "Password123";
+        await app.RunFWorkAsync(["seed"]);
+        await app.RunFWorkAsync(["seed"]); // Chạy lại không tạo thêm
+
+        await using var scope = app.Services.CreateAsyncScope();
+        var admin = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Accounts.Include(a => a.Roles).SingleAsync();
+        Assert.Equal("quan.tri@example.com", admin.Email);
+        Assert.Equal(RoleType.ADMIN, Assert.Single(admin.Roles).Role);
+        Assert.Equal(PasswordVerificationResult.Success,
+            new PasswordHasher<Account>().VerifyHashedPassword(admin, admin.PasswordHash, "Password123"));
     }
 
     [Fact]

@@ -12,13 +12,31 @@ Requires the latest .NET 10 SDK and Docker.
    docker run -d --name fwork-db -p 5432:5432 -e POSTGRES_PASSWORD=<password> -e POSTGRES_DB=fwork -v fwork-db:/var/lib/postgresql pgvector/pgvector:pg18
    ```
 
-2. Save the connection string with the same password. It is stored outside the repo.
+2. Configure PostgreSQL and JWT signing in PowerShell. Replace the password with the one used in Docker. The EF design-time factory reads the environment variable.
 
-   ```bash
-   dotnet user-secrets set "ConnectionStrings:Default" "Host=localhost;Database=fwork;Username=postgres;Password=<password>" --project FWork.API
+   ```powershell
+   $env:ConnectionStrings__Default = "Host=localhost;Database=fwork;Username=postgres;Password=<password>"
+   dotnet user-secrets set "ConnectionStrings:Default" $env:ConnectionStrings__Default --project FWork.API
+   dotnet user-secrets set "Jwt:SecretKey" ([guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")) --project FWork.API
    ```
 
-3. Start the API, then open Swagger at <http://localhost:5000/swagger>.
+3. Apply the migrations, and again whenever a pull brings a new one. Install the EF CLI if missing.
+
+   ```powershell
+   dotnet tool install --global dotnet-ef --version 10.0.16
+   dotnet ef database update --project FWork.Repository --startup-project FWork.API
+   ```
+
+4. Optionally seed a fresh development database. Set a local demo password of 8 to 100 characters. Rerunning the command keeps existing data when the demo admin is present. Startup seeding is off by default. For the smaller startup dataset (six accounts, two jobs), use a separate development database and configure `Seed:Enabled=true`, `Seed:DemoPassword` and `Seed:AdminPassword` instead.
+
+   ```powershell
+   dotnet user-secrets set "Seed:DemoPassword" "<local-demo-password>" --project FWork.API
+   dotnet run --project FWork.API -- seed
+   ```
+
+   The accounts use the email domain `example.com` and the names `ungvien1`, `ungvien2`, `ungvien3`, `haivaitro`, `tuyendung2`, `tuyendung3` and `admin`. The seed also includes three companies, three sample CVs and jobs A1 and B1 through B6.
+
+5. Start the API, then open Swagger at <http://localhost:5000/swagger>.
 
    ```bash
    dotnet run --project FWork.API
@@ -31,11 +49,12 @@ The API does not start if one of these is missing.
 | Key | Default | Meaning |
 |---|---|---|
 | `ConnectionStrings:Default` | None | PostgreSQL connection string |
+| `Jwt:SecretKey` | None | Random signing secret, at least 32 characters |
 | `FrontendUrl` | `http://localhost:5173`, in Development only | The only address allowed to call the API from a browser. No `/` at the end |
 
 `appsettings*.json` files are ignored by git, so a new key needs a row in this table.
 
-On a server, use environment variables and replace `:` with `__`, for example `ConnectionStrings__Default`.
+On a server, use environment variables and replace `:` with `__`, for example `ConnectionStrings__Default`. Create the first Admin once: set `Seed__AdminEmail` and `Seed__AdminPassword` (8 to 100 characters) and run `dotnet FWork.API.dll seed`. Outside Development this command creates only that account, and does nothing if an Admin already exists. Serve the API over HTTPS for the Secure refresh cookie. Access tokens last 15 minutes and refresh cookies last 7 days. The maintenance worker closes expired jobs and notifies both parties of overdue offers every 5 minutes by default (`Maintenance:IntervalMinutes`).
 
 ## Daily commands
 
@@ -45,7 +64,7 @@ dotnet test
 dotnet run --project FWork.API
 ```
 
-Tests marked `[PostgresFact]` are skipped unless they get a PostgreSQL server. GitHub runs them on every pull request. To run them on your machine:
+Tests marked `[PostgresFact]` need a disposable PostgreSQL server. The integration tests apply migrations and create and drop isolated test databases. Use a test role with CREATEDB. GitHub runs them on every pull request.
 
 ```bash
 dotnet test -e FWORK_TEST_CONNECTION_STRING="Host=localhost;Username=postgres;Password=<password>"
