@@ -21,20 +21,3 @@ public class Account
     public ICollection<Notification> Notifications { get; set; } = [];
     public ICollection<AccessLog> AccessLogs { get; set; } = [];
 }
-
-public class AccountRole
-{
-    public Guid AccountId { get; set; }
-    public Enum.RoleType Role { get; set; }
-
-    public Account Account { get; set; } = null!;
-}
-
-public class RefreshToken
-{
-    public string TokenHash { get; set; } = string.Empty;
-    public Guid AccountId { get; set; }
-    public DateTimeOffset ExpiresAt { get; set; }
-
-    public Account Account { get; set; } = null!;
-}

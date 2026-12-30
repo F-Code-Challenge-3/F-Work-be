@@ -23,38 +23,3 @@ public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.HasIndex(x => x.Email).IsUnique().HasDatabaseName("ux_account_email");
     }
 }
-
-public sealed class AccountRoleConfiguration : IEntityTypeConfiguration<AccountRole>
-{
-    public void Configure(EntityTypeBuilder<AccountRole> builder)
-    {
-        builder.ToTable("AccountRole");
-        builder.HasKey(x => new { x.AccountId, x.Role });
-
-        builder.Property(x => x.AccountId).HasColumnName("account_id");
-        builder.Property(x => x.Role).HasColumnName("role").HasConversion<string>().HasMaxLength(20).IsRequired();
-
-        builder.HasOne(x => x.Account)
-            .WithMany(x => x.Roles)
-            .HasForeignKey(x => x.AccountId)
-            .OnDelete(DeleteBehavior.Cascade);
-    }
-}
-
-public sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<RefreshToken>
-{
-    public void Configure(EntityTypeBuilder<RefreshToken> builder)
-    {
-        builder.ToTable("RefreshToken");
-        builder.HasKey(x => x.TokenHash);
-
-        builder.Property(x => x.TokenHash).HasColumnName("token_hash").HasColumnType("char(64)").IsRequired();
-        builder.Property(x => x.AccountId).HasColumnName("account_id").IsRequired();
-        builder.Property(x => x.ExpiresAt).HasColumnName("expires_at").IsRequired();
-
-        builder.HasOne(x => x.Account)
-            .WithMany(x => x.RefreshTokens)
-            .HasForeignKey(x => x.AccountId)
-            .OnDelete(DeleteBehavior.Cascade);
-    }
-}
