@@ -1,10 +1,11 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using FluentValidation;
 using FWork.API.Filters;
 using FWork.API.Models;
 using FWork.Service.Common;
 using FWork.Service.Exceptions;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace FWork.API.Middleware;
 
@@ -17,7 +18,6 @@ public sealed class GlobalExceptionHandlerMiddleware(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters =
         {
-            new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper),
             new UtcDateTimeOffsetJsonConverter()
         }
     };
@@ -28,7 +28,7 @@ public sealed class GlobalExceptionHandlerMiddleware(
         {
             await next(context);
         }
-        catch (AppException ex)
+        catch (AppException ex) when (!context.Response.HasStarted)
         {
             logger.LogWarning("Handled application error {ErrorCode} ({StatusCode}): {Message}",
                 ex.ErrorCode, ex.StatusCode, ex.Message);
@@ -38,7 +38,7 @@ public sealed class GlobalExceptionHandlerMiddleware(
                 : null;
             await WriteErrorAsync(context, ex.StatusCode, ex.ErrorCode, ex.Message, ex.Errors, retryAfter);
         }
-        catch (ValidationException ex)
+        catch (ValidationException ex) when (!context.Response.HasStarted)
         {
             var errors = ex.Errors
                 .Select(e => new FieldError(ValidationHelper.ToCamelCaseFieldPath(e.PropertyName), e.ErrorMessage))
@@ -46,7 +46,7 @@ public sealed class GlobalExceptionHandlerMiddleware(
 
             await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "VALIDATION_FAILED", "Validation failed.", errors);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!context.Response.HasStarted)
         {
             logger.LogError(ex, "Unhandled exception while processing {Method} {Path} (TraceId: {TraceId})",
                 context.Request.Method, context.Request.Path, context.TraceIdentifier);
@@ -60,7 +60,26 @@ public sealed class GlobalExceptionHandlerMiddleware(
         }
     }
 
-    private static async Task WriteErrorAsync(
+    internal static Task WriteStatusCodeAsync(StatusCodeContext status)
+    {
+        var context = status.HttpContext;
+        int code = context.Response.StatusCode;
+        var errorCode = code switch
+        {
+            400 => "VALIDATION_FAILED",
+            401 => "SESSION_EXPIRED",
+            403 => "ROLE_REQUIRED",
+            404 => "NOT_FOUND",
+            405 => "METHOD_NOT_ALLOWED",
+            415 => "UNSUPPORTED_MEDIA_TYPE",
+            500 => "INTERNAL_ERROR",
+            _ => $"HTTP_{code}"
+        };
+        var payload = ApiResponse<object?>.Fail(code, errorCode, ReasonPhrases.GetReasonPhrase(code), context.TraceIdentifier);
+        return context.Response.WriteAsJsonAsync(payload, JsonOptions);
+    }
+
+    private static Task WriteErrorAsync(
         HttpContext context,
         int statusCode,
         string errorCode,
@@ -68,20 +87,14 @@ public sealed class GlobalExceptionHandlerMiddleware(
         IReadOnlyList<FieldError> errors,
         int? retryAfterSeconds = null)
     {
-        if (context.Response.HasStarted)
-        {
-            return;
-        }
-
         context.Response.Clear();
         context.Response.StatusCode = statusCode;
-        context.Response.ContentType = "application/json; charset=utf-8";
         if (retryAfterSeconds.HasValue)
         {
             context.Response.Headers.RetryAfter = retryAfterSeconds.Value.ToString();
         }
 
         var payload = ApiResponse<object?>.Fail(statusCode, errorCode, message, context.TraceIdentifier, errors);
-        await context.Response.WriteAsync(JsonSerializer.Serialize(payload, JsonOptions));
+        return context.Response.WriteAsJsonAsync(payload, JsonOptions);
     }
 }

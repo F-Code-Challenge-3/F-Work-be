@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using FWork.API.Extensions;
 using FWork.API.Filters;
@@ -8,51 +7,43 @@ using FWork.API.Models;
 using FWork.Service.Common;
 using FWork.Service.Exceptions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
-        options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
-        options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
-        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper, allowIntegerValues: false));
-        options.JsonSerializerOptions.Converters.Add(new UtcDateTimeOffsetJsonConverter());
-        var trimmingConverter = new TrimmingStringJsonConverter();
-        options.JsonSerializerOptions.TypeInfoResolverChain.Insert(0, new DefaultJsonTypeInfoResolver
+        var json = options.JsonSerializerOptions;
+        json.Converters.Add(new SingleEnumJsonConverter());
+        json.Converters.Add(new UtcDateTimeJsonConverter());
+        json.Converters.Add(new UtcDateTimeOffsetJsonConverter());
+        json.Converters.Add(new TrimmingStringJsonConverter());
+        json.TypeInfoResolver = json.TypeInfoResolver!.WithAddedModifier(type =>
         {
-            Modifiers =
+            foreach (var property in type.Properties)
             {
-                typeInfo =>
-                {
-                    if (typeInfo.Kind != JsonTypeInfoKind.Object)
-                    {
-                        return;
-                    }
-
-                    foreach (var prop in typeInfo.Properties)
-                    {
-                        if (prop.PropertyType == typeof(string)
-                            && !string.Equals(prop.Name, "password", StringComparison.OrdinalIgnoreCase))
-                        {
-                            prop.CustomConverter = trimmingConverter;
-                        }
-                    }
-                }
+                if (property.PropertyType == typeof(string)
+                    && property.Name.Equals("password", StringComparison.OrdinalIgnoreCase))
+                    property.CustomConverter = JsonSerializerOptions.Default.GetConverter(typeof(string));
             }
         });
     });
 
 builder.Services.Configure<ApiBehaviorOptions>(options =>
 {
+    // Để StatusCodePages bọc lỗi MVC (ví dụ 415) thay cho ProblemDetails.
+    options.SuppressMapClientErrors = true;
     options.InvalidModelStateResponseFactory = context =>
     {
+        // Khi giải mã JSON thất bại, MVC còn báo thiếu cả tham số body.
+        var body = context.ActionDescriptor.Parameters.FirstOrDefault(p => p.BindingInfo?.BindingSource == BindingSource.Body);
+        var invalidJson = context.ModelState.Keys.Any(key => key.StartsWith('$') || key.Length == 0);
         var errors = context.ModelState
             .Where(kv => kv.Value is { Errors.Count: > 0 })
-            .SelectMany(kv => kv.Value!.Errors.Select(e =>
-                new FieldError(
-                    ValidationHelper.ToCamelCaseFieldPath(kv.Key.TrimStart('$', '.')),
-                    string.IsNullOrWhiteSpace(e.ErrorMessage) ? "Dữ liệu không hợp lệ." : e.ErrorMessage)))
+            .Where(kv => !invalidJson || kv.Key != body?.Name)
+            .Select(kv => new FieldError(
+                ValidationHelper.ToCamelCaseFieldPath(kv.Key.TrimStart('$', '.')), "Dữ liệu không hợp lệ."))
             .ToList();
 
         var payload = ApiResponse<object?>.Fail(
@@ -75,6 +66,7 @@ builder.Services.AddFrontendCors(builder.Configuration, builder.Environment);
 var app = builder.Build();
 
 app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
+app.UseStatusCodePages(GlobalExceptionHandlerMiddleware.WriteStatusCodeAsync);
 
 if (app.Environment.IsDevelopment())
 {
