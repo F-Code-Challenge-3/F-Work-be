@@ -21,6 +21,7 @@ public class ApiStartupTests(WebApplicationFactory<Program> factory) : IClassFix
     // Các test này không mở kết nối, nên không cần database thật.
     private readonly HttpClient client = factory
         .WithWebHostBuilder(host => host
+            .UseSetting("Jwt:SecretKey", "test-secret-key-with-at-least-32-characters")
             .UseSetting("ConnectionStrings:Default", "Host=localhost")
             .UseSetting("FrontendUrl", FrontendUrl)
             .ConfigureServices(services => services.AddControllers().AddApplicationPart(typeof(ContractController).Assembly)))

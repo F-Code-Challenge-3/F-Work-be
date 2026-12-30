@@ -59,6 +59,7 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
 
 // Module nào cũng có Request và Response lồng nhau nên tên DTO dễ trùng, mà trùng thì Swagger trả lỗi 500.
 // Vì vậy dùng tên đầy đủ, và đổi dấu "+" của lớp lồng nhau vì Swagger UI không đọc được.
+builder.Services.AddFWorkAuthentication(builder.Configuration);
 builder.Services.AddSwaggerGen(options => options.CustomSchemaIds(type => type.ToString().Replace('+', '.')));
 builder.Services.AddDatabase(builder.Configuration);
 builder.Services.AddFrontendCors(builder.Configuration, builder.Environment);
@@ -75,6 +76,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors();
+app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 
