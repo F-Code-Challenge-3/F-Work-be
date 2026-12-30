@@ -1,6 +1,6 @@
 # Kiến trúc Backend F-Work
 
-Tài liệu bàn giao cho người làm BE. Cấu trúc theo `pegaxus-be`, bỏ những phần F-Work chưa cần. Đây là **thiết kế dự kiến**, code chưa được viết.
+Tài liệu bàn giao cho người làm BE. Cấu trúc theo `pegaxus-be`, bỏ những phần F-Work chưa cần. Đây là **thiết kế dự kiến**, code được viết dần theo từng issue.
 
 Luật nghiệp vụ nằm trong repo `F-Work-document`: `business/business-rules.md`, `business/state-machine.md`, `use-case/`.
 

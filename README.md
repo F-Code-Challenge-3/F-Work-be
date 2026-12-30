@@ -2,28 +2,38 @@
 
 ASP.NET Core Web API, EF Core, PostgreSQL. Read [ARCHITECTURE.md](ARCHITECTURE.md) (Vietnamese) before writing code.
 
-> This repo currently contains only the folder structure, **no .NET projects yet**. Run the step below once, then delete this section.
+## Run locally
 
-## Create the solution (once)
+Requires the latest .NET 10 SDK and Docker.
 
-Requires the .NET 10 SDK. Run from the repo root:
+1. Start PostgreSQL. Choose any password, it is only for your machine. Next time, `docker start fwork-db` is enough.
 
-```bash
-dotnet new sln -n FWork --format sln
-dotnet new webapi -n FWork.API -o FWork.API --use-controllers
-dotnet new classlib -n FWork.Service -o FWork.Service
-dotnet new classlib -n FWork.Repository -o FWork.Repository
-dotnet new xunit -n FWork.Service.Test -o FWork.Service.Test
+   ```bash
+   docker run -d --name fwork-db -p 5432:5432 -e POSTGRES_PASSWORD=<password> -e POSTGRES_DB=fwork -v fwork-db:/var/lib/postgresql pgvector/pgvector:pg18
+   ```
 
-dotnet sln add FWork.API FWork.Service FWork.Repository FWork.Service.Test
-dotnet add FWork.Service reference FWork.Repository
-dotnet add FWork.API reference FWork.Service FWork.Repository
-dotnet add FWork.Service.Test reference FWork.API FWork.Service FWork.Repository
+2. Save the connection string with the same password. It is stored outside the repo.
 
-dotnet build
-```
+   ```bash
+   dotnet user-secrets set "ConnectionStrings:Default" "Host=localhost;Database=fwork;Username=postgres;Password=<password>" --project FWork.API
+   ```
 
-Then delete the sample code (`WeatherForecast*`, `Class1.cs`, `UnitTest1.cs`).
+3. Start the API, then open Swagger at <http://localhost:5000/swagger>.
+
+   ```bash
+   dotnet run --project FWork.API
+   ```
+
+## Configuration
+
+The API does not start if one of these is missing.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ConnectionStrings:Default` | None | PostgreSQL connection string |
+| `FrontendUrl` | `http://localhost:5173`, in Development only | The only address allowed to call the API from a browser. No `/` at the end |
+
+On a server, use environment variables and replace `:` with `__`, for example `ConnectionStrings__Default`.
 
 ## Daily commands
 
@@ -39,4 +49,4 @@ Create a migration:
 dotnet ef migrations add <MigrationName> --project FWork.Repository --startup-project FWork.API
 ```
 
-Keep database passwords and API keys in `.env` or `dotnet user-secrets`. Never commit them.
+Keep database passwords and API keys in `dotnet user-secrets` or environment variables. Never commit them.
