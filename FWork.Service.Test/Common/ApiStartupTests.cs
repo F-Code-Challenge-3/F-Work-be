@@ -1,4 +1,6 @@
 using System.Net;
+using FWork.API.Extensions;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
@@ -36,5 +38,16 @@ public class ApiStartupTests(WebApplicationFactory<Program> factory) : IClassFix
 
         Assert.Equal(isAllowed, response.Headers.Contains("Access-Control-Allow-Origin"));
         Assert.Equal(isAllowed, response.Headers.Contains("Access-Control-Allow-Credentials"));
+    }
+
+    [Fact]
+    public void Server_does_not_start_without_the_frontend_address()
+    {
+        // Builder rỗng, để appsettings.json riêng của từng máy không ảnh hưởng kết quả.
+        var server = WebApplication.CreateEmptyBuilder(new() { EnvironmentName = "Production" });
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => server.Services.AddFrontendCors(server.Configuration, server.Environment));
+        Assert.Contains("FrontendUrl", error.Message);
     }
 }

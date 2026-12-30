@@ -7,7 +7,7 @@ builder.Services.AddControllers();
 // Vì vậy dùng tên đầy đủ, và đổi dấu "+" của lớp lồng nhau vì Swagger UI không đọc được.
 builder.Services.AddSwaggerGen(options => options.CustomSchemaIds(type => type.ToString().Replace('+', '.')));
 builder.Services.AddDatabase(builder.Configuration);
-builder.Services.AddFrontendCors(builder.Configuration);
+builder.Services.AddFrontendCors(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 

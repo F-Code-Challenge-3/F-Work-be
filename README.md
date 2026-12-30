@@ -33,6 +33,8 @@ The API does not start if one of these is missing.
 | `ConnectionStrings:Default` | None | PostgreSQL connection string |
 | `FrontendUrl` | `http://localhost:5173`, in Development only | The only address allowed to call the API from a browser. No `/` at the end |
 
+`appsettings*.json` files are ignored by git, so a new key needs a row in this table.
+
 On a server, use environment variables and replace `:` with `__`, for example `ConnectionStrings__Default`.
 
 ## Daily commands
