@@ -23,6 +23,7 @@ public class ApiStartupTests(WebApplicationFactory<Program> factory) : IClassFix
         .WithWebHostBuilder(host => host
             .UseSetting("ConnectionStrings:Default", "Host=localhost")
             .UseSetting("FrontendUrl", FrontendUrl)
+            .UseSetting("Seed:Enabled", "false")
             .ConfigureServices(services => services.AddControllers().AddApplicationPart(typeof(ContractController).Assembly)))
         .CreateClient();
 
