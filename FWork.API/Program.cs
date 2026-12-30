@@ -70,6 +70,7 @@ builder.Services.AddSwaggerGen(options => options.CustomSchemaIds(type => type.T
 builder.Services.AddDatabase(builder.Configuration);
 builder.Services.AddFrontendCors(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton<IPasswordHasher<Account>, PasswordHasher<Account>>();
+builder.Services.AddNotificationModule();
 
 var app = builder.Build();
 
