@@ -17,7 +17,7 @@ namespace FWork.Repository.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -858,7 +858,7 @@ namespace FWork.Repository.Migrations
                     b.HasOne("FWork.Repository.Entities.Cv", "Cv")
                         .WithMany("Applications")
                         .HasForeignKey("CvId")
-                        .OnDelete(DeleteBehavior.SetNull);
+                        .OnDelete(DeleteBehavior.ClientNoAction);
 
                     b.HasOne("FWork.Repository.Entities.Job", "Job")
                         .WithMany("Applications")

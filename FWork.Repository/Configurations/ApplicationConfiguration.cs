@@ -40,9 +40,10 @@ public sealed class ApplicationConfiguration : IEntityTypeConfiguration<Applicat
             .HasForeignKey(x => x.CandidateAccountId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        // BR-020: xóa CV còn hồ sơ trỏ tới phải bị chặn. Restrict chưa đủ, vì EF vẫn tự gỡ cv_id của hồ sơ đang nạp cùng.
         builder.HasOne(x => x.Cv)
             .WithMany(x => x.Applications)
             .HasForeignKey(x => x.CvId)
-            .OnDelete(DeleteBehavior.SetNull);
+            .OnDelete(DeleteBehavior.ClientNoAction);
     }
 }
