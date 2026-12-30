@@ -20,7 +20,7 @@ flowchart LR
 | Việc | Công nghệ |
 |---|---|
 | Runtime | .NET 10 |
-| Database | PostgreSQL qua EF Core (Npgsql), viết truy vấn bằng LINQ |
+| Database | PostgreSQL qua EF Core (Npgsql), viết truy vấn bằng LINQ, không viết SQL |
 | Validate | FluentValidation |
 | Xác thực | JWT access token ngắn hạn và refresh token |
 | Realtime | SignalR |
@@ -102,7 +102,9 @@ JobService/
   Validator/         FluentValidation
 ```
 
-Chỉ tạo file khi cần. Module nhỏ để hết trong `Service.cs`, quá khoảng 300 dòng thì tách.
+- `Request.cs` và `Response.cs` luôn là **hai file riêng**, kể cả khi module chỉ có một DTO. Không gộp vào một file như `Contracts.cs` hay `Dtos.cs`.
+- `Service.cs` chỉ chứa class `Service`. DTO, interface và validator nằm ở file của chúng như khuôn trên.
+- Module không có dữ liệu vào thì không cần `Request.cs` và `Validator/`. `Queries.cs` chỉ tách ra khi `Service.cs` quá khoảng 300 dòng.
 
 Mọi module có class tên `Service`, nên khi dùng thì đặt alias:
 
@@ -149,6 +151,20 @@ public sealed partial class Service(AppDbContext db) : IJobService
 - Lọc và phân trang trong database: `ToListAsync` gọi cuối cùng.
 - Tránh truy vấn trong vòng lặp.
 - Luôn truyền `CancellationToken`.
+
+### Không viết SQL
+
+Không dùng `FromSql`, `SqlQuery`, `ExecuteSql` hay `NpgsqlCommand`, **kể cả trong test**. Những việc hay bị viết bằng SQL đều có cách làm bằng EF Core:
+
+| Cần làm | Cách viết |
+|---|---|
+| Sửa, xóa nhiều dòng một lúc | `ExecuteUpdateAsync`, `ExecuteDeleteAsync` |
+| Khóa dòng (`FOR UPDATE`) | Các hàm `Lock...Async` trong `DatabaseExtensions`, xem mục 12 |
+| Worker nhận việc (`SKIP LOCKED`) | `ExecuteUpdateAsync` kèm điều kiện trạng thái, xem mục 8 |
+| Tìm đoạn gần nghĩa nhất bằng `pgvector` | `OrderBy(k => k.Embedding.CosineDistance(vector))` của gói `Pgvector.EntityFrameworkCore` |
+| Tạo và xóa database riêng cho test | `MigrateAsync`, `EnsureDeletedAsync` |
+
+Ngoại lệ: `HasCheckConstraint`, `HasFilter`, `HasDefaultValueSql` trong `Configurations/` và migration do EF sinh ra, vì EF chỉ nhận chuỗi SQL ở những chỗ đó.
 
 ## 5. Tầng API
 
@@ -224,7 +240,17 @@ sequenceDiagram
 Hàng đợi là bảng `AiTask` trong PostgreSQL: loại, trạng thái, dữ liệu vào, kết quả, số lần thử, thời điểm chạy tiếp, lỗi. Không cần thêm Redis hay RabbitMQ.
 
 - Tạo `AiTask` **cùng transaction** với việc nghiệp vụ, nên không có chuyện hồ sơ được lưu mà tác vụ bị mất.
-- Worker nhận việc bằng `SELECT ... FOR UPDATE SKIP LOCKED`, để hai worker không nhận cùng một việc. LINQ không viết được phần này, dùng `FromSql`.
+- Worker chọn một việc `QUEUED` rồi nhận bằng `ExecuteUpdateAsync` kèm điều kiện trạng thái, để hai worker không nhận cùng một việc:
+
+```csharp
+var claimed = await db.AiTasks
+    .Where(t => t.AiTaskId == id && t.Status == AiTaskStatus.QUEUED)
+    .ExecuteUpdateAsync(s => s
+        .SetProperty(t => t.Status, AiTaskStatus.PROCESSING)
+        .SetProperty(t => t.StartedAt, now), ct);
+// 1: nhận được. 0: worker khác đã nhận trước, chọn việc khác.
+```
+
 - Nhận việc xong thì commit ngay, rồi mới gọi LLM. **Không giữ transaction trong lúc chờ LLM.**
 - Lỗi mạng, `429`, `5xx`: thử lại tối đa 3 lần, khoảng chờ tăng dần. Sai API key hoặc request sai: `FAILED` ngay.
 - Tác vụ `PROCESSING` quá 5 phút được đưa về `QUEUED`.
@@ -268,6 +294,15 @@ Chống chèn chỉ dẫn không thể đạt 100%. Lớp bảo vệ chắc ch�
 - Bảng PascalCase, cột snake_case. Thời gian lưu UTC, FE đổi sang giờ Việt Nam.
 - Enum trong code và API viết `UPPER_SNAKE_CASE`, giống state machine.
 - Đổi trạng thái hồ sơ: mở transaction → khóa dòng → đọc lại trạng thái → kiểm tra bước chuyển → sửa → ghi lịch sử và thông báo → commit.
+- Khóa dòng bằng `LockApplicationAsync`, `LockJobAsync`, `LockAccountByEmailAsync`. Bảng khác dùng `LockRowsAsync` với khóa chính. Gọi sau khi mở transaction và **trước khi đọc**, nếu không sẽ kiểm tra trên dữ liệu cũ:
+
+```csharp
+await using var tx = await db.BeginTransactionIfRelationalAsync(ct);
+var companies = db.Companies.Where(c => c.OwnerAccountId == ownerId);
+await db.LockRowsAsync(companies, c => c.CompanyId, ct);
+var company = await companies.SingleOrDefaultAsync(ct);
+```
+
 - Ràng buộc trùng lặp đặt ở database: unique index cho email (chữ thường), mã số thuế, và hồ sơ chưa rút theo cặp ứng viên và tin.
 - Không sửa migration đã merge, tạo migration mới. Hai người không tạo migration cùng lúc.
 
@@ -282,8 +317,8 @@ EF InMemory không kiểm tra unique index và khóa dòng. Các luật dựa v�
 ## 14. Thêm một API mới
 
 1. Đọc UC và BR, thống nhất API trong `api-contract/`.
-2. Viết DTO trong `Request.cs`, `Response.cs` và validator.
-3. Thêm hàm vào interface, viết trong service, có kiểm tra quyền sở hữu.
+2. Viết DTO vào trong `Request.cs`, DTO ra trong `Response.cs` (hai file riêng, xem mục 3) và validator.
+3. Thêm hàm vào interface, viết trong service bằng LINQ (không SQL, xem mục 4), có kiểm tra quyền sở hữu.
 4. Thêm action vào controller với policy đúng.
 5. Đăng ký DI nếu là service mới.
 6. Viết test, chạy các ST liên quan, tạo PR.
