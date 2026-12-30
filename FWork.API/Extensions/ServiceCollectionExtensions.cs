@@ -22,10 +22,12 @@ public static class ServiceCollectionExtensions
             : configuration.GetRequiredSection("FrontendUrl").Value!;
 
         // AllowCredentials để trình duyệt gửi cookie refresh token, nên phải chỉ rõ địa chỉ FE, không dùng "*" được.
+        // WithExposedHeaders("Retry-After") để FE đọc được thời gian chờ khi gặp HTTP 429 LOGIN_LOCKED.
         return services.AddCors(options => options.AddDefaultPolicy(policy => policy
             .WithOrigins(frontendUrl)
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .AllowCredentials()));
+            .AllowCredentials()
+            .WithExposedHeaders("Retry-After")));
     }
 }
