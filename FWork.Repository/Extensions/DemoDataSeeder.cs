@@ -191,6 +191,12 @@ public static class DemoDataSeeder
             .Include(a => a.CandidateProfile)
             .FirstOrDefaultAsync(a => a.Email == normalizedEmail, ct);
 
+        if (account is not null && account.AccountId != accountId)
+        {
+            throw new InvalidOperationException(
+                "A demo email belongs to a different account. Use a separate database or turn off Seed:Enabled.");
+        }
+
         if (account is null)
         {
             account = new Account

@@ -4,10 +4,14 @@ using FWork.Repository.Enum;
 using FWork.Service.Common;
 using FWork.Service.Exceptions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace FWork.Service.NotificationService;
 
-public sealed class Service(AppDbContext db) : INotificationService
+public sealed class Service(
+    AppDbContext db,
+    INotificationRealtimeService realtimeService,
+    ILogger<Service> logger) : INotificationService
 {
     private const int DefaultPageSize = 10;
 
@@ -46,6 +50,38 @@ public sealed class Service(AppDbContext db) : INotificationService
             IsRead = false,
             CreatedAt = timestamp
         });
+    }
+
+    public PendingNotification StageForApplication(
+        Application application, RoleType recipientRole, NotificationType type, DateTimeOffset createdAt)
+        => Stage(
+            recipientRole == RoleType.CANDIDATE ? application.CandidateAccountId : application.Job.Company.OwnerAccountId,
+            recipientRole,
+            type,
+            application.JobId,
+            application.Job.Title,
+            application.ApplicationId,
+            createdAt);
+
+    public async Task TryPushAsync(PendingNotification pending, CancellationToken ct = default)
+    {
+        try
+        {
+            await realtimeService.PushAsync(pending.AccountId, pending.Payload, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to push realtime notification {NotificationId} to account {AccountId}",
+                pending.Payload.NotificationId, pending.AccountId);
+        }
+    }
+
+    public async Task TryPushManyAsync(IEnumerable<PendingNotification> pendingList, CancellationToken ct = default)
+    {
+        foreach (var pending in pendingList)
+        {
+            await TryPushAsync(pending, ct);
+        }
     }
 
     public async Task<Response.NotificationListResponse> GetListAsync(Guid accountId, int page, CancellationToken ct)

@@ -4,8 +4,9 @@ using System.Text.Json;
 using FWork.Repository;
 using FWork.Repository.Entities;
 using FWork.Repository.Enum;
+using FWork.Service.AuthService;
+using FWork.Service.AuthService.Validator;
 using FWork.Service.Test.Common;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +16,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace FWork.Service.Test.Auth;
 
+[Collection(PostgresFactAttribute.SharedDatabase)]
 public sealed class RegisterApiTests
 {
     private const string TestFrontendUrl = "https://fe.example.com";
@@ -76,6 +78,12 @@ public sealed class RegisterApiTests
             hasher.VerifyHashedPassword(account, account.PasswordHash, rawPassword.Trim()));
         Assert.Equal([RoleType.CANDIDATE], account.Roles.Select(r => r.Role));
         Assert.NotNull(account.CandidateProfile);
+
+        var login = await client.PostAsJsonAsync("/api/v1/auth/login",
+            new { email = account.Email, password = rawPassword });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var session = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("value");
+        Assert.Equal(account.AccountId, session.GetProperty("account").GetProperty("accountId").GetGuid());
     }
 
     [Fact]
@@ -162,6 +170,17 @@ public sealed class RegisterApiTests
         Assert.Contains(
             body.GetProperty("errors").EnumerateArray(),
             e => e.GetProperty("field").GetString() == expectedField);
+    }
+
+    [Fact]
+    public void Too_long_email_only_reports_its_length()
+    {
+        // Email dài phải dừng trước regex, vì regex chạy rất lâu trên chuỗi nhiều dấu chấm.
+        var result = new RegisterRequestValidator().Validate(new Request.RegisterRequest
+        {
+            FullName = "Valid User", Email = "a@" + new string('.', 5000) + " x", Password = "Password123"
+        });
+        Assert.Equal("Email tối đa 254 ký tự.", Assert.Single(result.Errors).ErrorMessage);
     }
 
     [PostgresFact]

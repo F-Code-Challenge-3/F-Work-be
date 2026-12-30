@@ -7,7 +7,6 @@ using FWork.Repository.Entities;
 using FWork.Repository.Enum;
 using FWork.Service.Common;
 using FWork.Service.Test.Common;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -287,35 +286,21 @@ public sealed class LoginRefreshLogoutApiTests
     {
         // Use an isolated temporary database so parallel xUnit tests (e.g. DemoDataSeederTests)
         // never observe extra Account rows in the shared CI database.
-        var adminConnBuilder = new NpgsqlConnectionStringBuilder(PostgresFactAttribute.ConnectionString!);
-        var testDbName = $"fwork_auth_test_{Guid.NewGuid():N}";
-        var testConnBuilder = new NpgsqlConnectionStringBuilder(adminConnBuilder.ConnectionString)
+        var connection = new NpgsqlConnectionStringBuilder(PostgresFactAttribute.ConnectionString)
         {
-            Database = testDbName
-        };
+            Database = $"fwork_auth_test_{Guid.NewGuid():N}"
+        }.ConnectionString;
+        await using var testDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
         var email = $"auth-{Guid.NewGuid():N}@example.com";
-
-        await using (var adminConn = new NpgsqlConnection(adminConnBuilder.ConnectionString))
-        {
-            await adminConn.OpenAsync();
-            await using var createCmd = adminConn.CreateCommand();
-            createCmd.CommandText = $"CREATE DATABASE \"{testDbName}\"";
-            await createCmd.ExecuteNonQueryAsync();
-        }
 
         try
         {
+            await testDb.Database.MigrateAsync();
             using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
-                .UseSetting("ConnectionStrings:Default", testConnBuilder.ConnectionString)
+                .UseSetting("ConnectionStrings:Default", connection)
                 .UseSetting("FrontendUrl", TestFrontendUrl)
                 .UseSetting("Seed:Enabled", "false")
                 .UseSetting("Jwt:SecretKey", TestJwtSecret));
-
-            using (var initScope = factory.Services.CreateScope())
-            {
-                var db = initScope.ServiceProvider.GetRequiredService<AppDbContext>();
-                await db.Database.MigrateAsync();
-            }
 
             var account = await SeedAccountAsync(factory.Services, email, "PgPassword123", [RoleType.CANDIDATE, RoleType.RECRUITER]);
             using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
@@ -351,16 +336,7 @@ public sealed class LoginRefreshLogoutApiTests
         }
         finally
         {
-            using (var testConn = new NpgsqlConnection(testConnBuilder.ConnectionString))
-            {
-                NpgsqlConnection.ClearPool(testConn);
-            }
-
-            await using var adminConn = new NpgsqlConnection(adminConnBuilder.ConnectionString);
-            await adminConn.OpenAsync();
-            await using var dropCmd = adminConn.CreateCommand();
-            dropCmd.CommandText = $"DROP DATABASE IF EXISTS \"{testDbName}\" WITH (FORCE)";
-            await dropCmd.ExecuteNonQueryAsync();
+            await testDb.Database.EnsureDeletedAsync();
         }
     }
 }

@@ -47,6 +47,7 @@ public static class JwtExtensions
             .AddJwtBearer(options =>
             {
                 options.MapInboundClaims = false;
+                options.IncludeErrorDetails = false;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,

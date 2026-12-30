@@ -5,9 +5,10 @@ using System.Text.Json;
 using FWork.Repository;
 using FWork.Repository.Entities;
 using FWork.Repository.Enum;
+using FWork.Service.CandidateProfileService;
+using FWork.Service.CandidateProfileService.Validator;
 using FWork.Service.JwtService;
 using FWork.Service.Test.Common;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -224,6 +225,18 @@ public sealed class CandidateProfileTests
         Assert.Contains("projects[0].link", fields);
     }
 
+    [Theory]
+    [InlineData(200, true)]
+    [InlineData(201, false)]
+    public void Project_link_has_at_most_200_characters(int length, bool isValid)
+    {
+        var result = new UpdateProfileRequestValidator().Validate(new Request.UpdateProfileRequest
+        {
+            FullName = "A", Projects = [new() { Name = "P", Link = "https://example.com/".PadRight(length, 'x') }]
+        });
+        Assert.Equal(isValid, result.IsValid);
+    }
+
     [Fact]
     public async Task UC_03_AC_2_requires_candidate_role_and_only_modifies_own_profile()
     {
@@ -266,34 +279,20 @@ public sealed class CandidateProfileTests
     [PostgresFact]
     public async Task Profile_get_and_put_persists_jsonb_and_arrays_on_isolated_postgres()
     {
-        var adminConnBuilder = new NpgsqlConnectionStringBuilder(PostgresFactAttribute.ConnectionString!);
-        var testDbName = $"fwork_profile_test_{Guid.NewGuid():N}";
-        var testConnBuilder = new NpgsqlConnectionStringBuilder(adminConnBuilder.ConnectionString)
+        var connection = new NpgsqlConnectionStringBuilder(PostgresFactAttribute.ConnectionString)
         {
-            Database = testDbName
-        };
-
-        await using (var adminConn = new NpgsqlConnection(adminConnBuilder.ConnectionString))
-        {
-            await adminConn.OpenAsync();
-            await using var createCmd = adminConn.CreateCommand();
-            createCmd.CommandText = $"CREATE DATABASE \"{testDbName}\"";
-            await createCmd.ExecuteNonQueryAsync();
-        }
+            Database = $"fwork_profile_test_{Guid.NewGuid():N}"
+        }.ConnectionString;
+        await using var testDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
 
         try
         {
+            await testDb.Database.MigrateAsync();
             using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
-                .UseSetting("ConnectionStrings:Default", testConnBuilder.ConnectionString)
+                .UseSetting("ConnectionStrings:Default", connection)
                 .UseSetting("FrontendUrl", TestFrontendUrl)
                 .UseSetting("Seed:Enabled", "false")
                 .UseSetting("Jwt:SecretKey", TestJwtSecret));
-
-            using (var initScope = factory.Services.CreateScope())
-            {
-                var db = initScope.ServiceProvider.GetRequiredService<AppDbContext>();
-                await db.Database.MigrateAsync();
-            }
 
             var (_, token) = await SeedAccountWithTokenAsync(
                 factory.Services, "pgprofile@example.com", "PG User", [RoleType.CANDIDATE]);
@@ -333,16 +332,7 @@ public sealed class CandidateProfileTests
         }
         finally
         {
-            using (var testConn = new NpgsqlConnection(testConnBuilder.ConnectionString))
-            {
-                NpgsqlConnection.ClearPool(testConn);
-            }
-
-            await using var adminConn = new NpgsqlConnection(adminConnBuilder.ConnectionString);
-            await adminConn.OpenAsync();
-            await using var dropCmd = adminConn.CreateCommand();
-            dropCmd.CommandText = $"DROP DATABASE IF EXISTS \"{testDbName}\" WITH (FORCE)";
-            await dropCmd.ExecuteNonQueryAsync();
+            await testDb.Database.EnsureDeletedAsync();
         }
     }
 }

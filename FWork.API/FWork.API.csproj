@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Demo/Cv.pdf" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
     <ProjectReference Include="..\FWork.Service\FWork.Service.csproj" />
     <ProjectReference Include="..\FWork.Repository\FWork.Repository.csproj" />
   </ItemGroup>

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FWork.Service.Test.Common;
 
+[Collection(PostgresFactAttribute.SharedDatabase)]
 public sealed class SchemaMigrationTests
 {
     private static readonly string[] ExpectedP1Tables =
@@ -69,13 +70,17 @@ public sealed class SchemaMigrationTests
 
         await db.Database.MigrateAsync();
 
-        var existingTables = await db.Database
-            .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")
-            .ToListAsync();
-
-        foreach (var expected in ExpectedP1Tables)
+        // Đọc một dòng của mỗi bảng: thiếu bảng hay thiếu cột thì câu truy vấn báo lỗi.
+        IQueryable<object>[] tables =
+        [
+            db.Accounts, db.AccountRoles, db.RefreshTokens, db.CandidateProfiles, db.IdentityVerifications,
+            db.Companies, db.Jobs, db.JobRequirements, db.Cvs, db.Applications, db.ApplicationStatusHistories,
+            db.Interviews, db.Offers, db.Notifications, db.AiTasks, db.AccessLogs
+        ];
+        Assert.Equal(ExpectedP1Tables.Length, tables.Length);
+        foreach (var table in tables)
         {
-            Assert.Contains(expected, existingTables);
+            await table.FirstOrDefaultAsync();
         }
     }
 }
