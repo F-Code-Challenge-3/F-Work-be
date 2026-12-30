@@ -4,8 +4,12 @@ using FWork.API.Extensions;
 using FWork.API.Filters;
 using FWork.API.Middleware;
 using FWork.API.Models;
+using FWork.Repository;
+using FWork.Repository.Entities;
+using FWork.Repository.Extensions;
 using FWork.Service.Common;
 using FWork.Service.Exceptions;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
@@ -62,6 +66,7 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
 builder.Services.AddSwaggerGen(options => options.CustomSchemaIds(type => type.ToString().Replace('+', '.')));
 builder.Services.AddDatabase(builder.Configuration);
 builder.Services.AddFrontendCors(builder.Configuration, builder.Environment);
+builder.Services.AddSingleton<IPasswordHasher<Account>, PasswordHasher<Account>>();
 
 var app = builder.Build();
 
@@ -72,6 +77,26 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
+
+    if (app.Configuration.GetValue("Seed:Enabled", false))
+    {
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<Account>>();
+        var demoPassword = app.Configuration.GetRequiredSection("Seed:DemoPassword").Value;
+        var adminPassword = app.Configuration.GetRequiredSection("Seed:AdminPassword").Value;
+        if (string.IsNullOrWhiteSpace(demoPassword) || string.IsNullOrWhiteSpace(adminPassword))
+        {
+            throw new InvalidOperationException(
+                "Seed:DemoPassword and Seed:AdminPassword must be configured when Seed:Enabled is true.");
+        }
+
+        await DemoDataSeeder.SeedAsync(
+            db,
+            raw => hasher.HashPassword(new Account(), raw),
+            demoPassword,
+            adminPassword);
+    }
 }
 
 app.UseCors();
