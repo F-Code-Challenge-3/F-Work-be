@@ -277,7 +277,7 @@ Entity dự kiến: `Account`, `AccountRole`, `RefreshToken`, `CandidateProfile`
 
 Ưu tiên test những chỗ sai là hỏng: chuyển trạng thái, phân quyền hai vai trò, che thông tin định danh, kiểm tra đoạn trích AI. Dùng `ILlmService` giả, test không gọi LLM thật.
 
-EF InMemory không kiểm tra unique index và khóa dòng. Các luật dựa vào chúng (nộp hai lần, hai worker) phải test với PostgreSQL thật.
+EF InMemory không kiểm tra unique index và khóa dòng. Các luật dựa vào chúng (nộp hai lần, hai worker) phải test với PostgreSQL thật: dùng `[PostgresFact]` thay cho `[Fact]`.
 
 ## 14. Thêm một API mới
 

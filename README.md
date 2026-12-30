@@ -43,6 +43,12 @@ dotnet test
 dotnet run --project FWork.API
 ```
 
+Tests marked `[PostgresFact]` are skipped unless they get a PostgreSQL server. GitHub runs them on every pull request. To run them on your machine:
+
+```bash
+dotnet test -e FWORK_TEST_CONNECTION_STRING="Host=localhost;Username=postgres;Password=<password>"
+```
+
 Create a migration:
 
 ```bash
