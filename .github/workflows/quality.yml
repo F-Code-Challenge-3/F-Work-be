@@ -1,0 +1,51 @@
+name: Quality
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend build & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build solution
+        run: dotnet build --configuration Release
+      - name: Run tests
+        run: dotnet test --configuration Release --no-build --verbosity normal
+
+  backend-postgres:
+    name: Backend PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h localhost -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      FWORK_TEST_CONNECTION_STRING: Host=localhost;Username=postgres;Password=postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build solution
+        run: dotnet build --configuration Release
+      - name: Run tests against PostgreSQL
+        run: dotnet test --configuration Release --no-build --verbosity normal

@@ -482,6 +482,7 @@ $RECYCLE.BIN/
 *.swp
 
 # Secrets
+appsettings*.json
 .env
 .env.*
 !.env.example
