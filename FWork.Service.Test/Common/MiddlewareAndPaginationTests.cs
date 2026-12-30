@@ -96,6 +96,23 @@ public sealed class MiddlewareAndPaginationTests
     }
 
     [Fact]
+    public async Task GlobalExceptionHandler_KeepsTheStatusOfARejectedBody()
+    {
+        var ctx = new DefaultHttpContext();
+        ctx.Response.Body = new MemoryStream();
+        var middleware = new GlobalExceptionHandlerMiddleware(
+            _ => throw new BadHttpRequestException("Request body too large.", StatusCodes.Status413PayloadTooLarge),
+            NullLogger<GlobalExceptionHandlerMiddleware>.Instance);
+
+        await middleware.InvokeAsync(ctx);
+
+        Assert.Equal(413, ctx.Response.StatusCode);
+        ctx.Response.Body.Position = 0;
+        using var doc = await JsonDocument.ParseAsync(ctx.Response.Body);
+        Assert.Equal("HTTP_413", doc.RootElement.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
     public async Task GlobalExceptionHandler_HidesInternalExceptionDetails()
     {
         var ctx = new DefaultHttpContext();

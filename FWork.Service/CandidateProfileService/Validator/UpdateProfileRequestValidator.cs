@@ -87,7 +87,7 @@ public sealed partial class UpdateProfileRequestValidator : AbstractValidator<Re
                 proj.RuleFor(p => p.Description)
                     .MaximumLength(2000).WithMessage("Mô tả tối đa 2000 ký tự.");
                 proj.RuleFor(p => p.Link)
-                    .MaximumLength(300).WithMessage("Đường dẫn tối đa 300 ký tự.")
+                    .MaximumLength(200).WithMessage("Đường dẫn tối đa 200 ký tự.")
                     .Must(ValidationHelper.IsValidHttpUrl).WithMessage("Đường dẫn phải bắt đầu bằng https:// hoặc http://.");
             });
     }

@@ -89,6 +89,7 @@ public sealed partial class Service(
 
         if (account is null)
         {
+            // Mitigate user-enumeration timing difference
             passwordHasher.VerifyHashedPassword(new Account(), DummyPasswordHash, request.Password);
             throw new UnauthorizedException(InvalidCredentialsMessage, "INVALID_CREDENTIALS");
         }
@@ -149,6 +150,7 @@ public sealed partial class Service(
         var rawRefreshToken = jwtService.GenerateRefreshToken();
         var refreshExpiresAt = now.AddDays(jwtOptions.Value.RefreshTokenDays);
 
+        // Purge already-expired refresh tokens for this account to prevent unbounded growth
         var expiredTokens = await db.RefreshTokens
             .Where(rt => rt.AccountId == account.AccountId && rt.ExpiresAt <= now)
             .ToListAsync(ct);
@@ -209,7 +211,14 @@ public sealed partial class Service(
         }
 
         var tokenHash = SecurityHelpers.Sha256Hex(refreshToken);
-        var existing = await db.RefreshTokens.FirstOrDefaultAsync(rt => rt.TokenHash == tokenHash, ct);
+        var tokens = db.RefreshTokens.Where(rt => rt.TokenHash == tokenHash);
+        if (db.Database.IsRelational())
+        {
+            await tokens.ExecuteDeleteAsync(ct);
+            return;
+        }
+
+        var existing = await tokens.FirstOrDefaultAsync(ct);
         if (existing is not null)
         {
             db.RefreshTokens.Remove(existing);

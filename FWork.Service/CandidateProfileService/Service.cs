@@ -5,6 +5,7 @@ using FWork.Repository.Entities;
 using FWork.Service.Common;
 using FWork.Service.Exceptions;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace FWork.Service.CandidateProfileService;
 
@@ -112,7 +113,16 @@ public sealed class Service(
             account.CandidateProfile.Projects = JsonSerializer.Serialize(projects, JsonOptions);
         }
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // Yêu cầu khác vừa tạo hồ sơ này trước. PUT thay toàn bộ nên chỉ cần ghi đè lên bản đó.
+            db.ChangeTracker.Clear();
+            return await UpdateAsync(accountId, request, ct);
+        }
 
         return new Response.ProfileResponse
         {

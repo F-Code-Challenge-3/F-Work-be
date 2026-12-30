@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FWork.Service.Test.Common;
 
+[Collection(PostgresFactAttribute.SharedDatabase)]
 public sealed class DemoDataSeederTests
 {
     private static AppDbContext CreateInMemory()
@@ -64,6 +65,19 @@ public sealed class DemoDataSeederTests
         await DemoDataSeeder.SeedAsync(db, p => hasher.HashPassword(new Account(), p), "DemoTest@123", "AdminTest@123");
 
         await AssertSeededStateAsync(db, hasher);
+    }
+
+    [Fact]
+    public async Task Startup_seed_does_not_grant_admin_to_an_existing_account_with_the_same_email()
+    {
+        await using var db = CreateInMemory();
+        db.Accounts.Add(new Account { AccountId = Guid.NewGuid(), Email = "admin@example.com" });
+        await db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DemoDataSeeder.SeedAsync(db, _ => "hash", "demo", "admin"));
+
+        Assert.Empty(await db.AccountRoles.ToListAsync());
     }
 
     [PostgresFact]

@@ -9,7 +9,6 @@ using FWork.Repository;
 using FWork.Repository.Entities;
 using FWork.Repository.Enum;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -48,6 +47,7 @@ public sealed class JwtAuthAndPoliciesTests : IClassFixture<WebApplicationFactor
 
         var factory = _baseFactory.WithWebHostBuilder(host =>
         {
+            host.UseSetting("Seed:Enabled", "false");
             host.UseSetting("Jwt:SecretKey", TestSecret);
             host.UseSetting("Jwt:Issuer", Issuer);
             host.UseSetting("Jwt:Audience", Audience);

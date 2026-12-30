@@ -6,6 +6,7 @@ using FWork.Service.Common;
 using FWork.Service.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.WebUtilities;
+using Npgsql;
 
 namespace FWork.API.Middleware;
 
@@ -46,6 +47,16 @@ public sealed class GlobalExceptionHandlerMiddleware(
 
             await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "VALIDATION_FAILED", "Validation failed.", errors);
         }
+        catch (BadHttpRequestException ex) when (!context.Response.HasStarted)
+        {
+            await WriteErrorAsync(context, ex.StatusCode, ErrorCodeFor(ex.StatusCode), ReasonPhrases.GetReasonPhrase(ex.StatusCode), []);
+        }
+        // PostgreSQL không lưu được ký tự NUL (\0), nên đây là dữ liệu gửi lên sai chứ không phải lỗi server.
+        catch (Exception ex) when (!context.Response.HasStarted
+            && (ex.InnerException ?? ex) is PostgresException { SqlState: PostgresErrorCodes.CharacterNotInRepertoire })
+        {
+            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "VALIDATION_FAILED", "Validation failed.", []);
+        }
         catch (Exception ex) when (!context.Response.HasStarted)
         {
             logger.LogError(ex, "Unhandled exception while processing {Method} {Path} (TraceId: {TraceId})",
@@ -64,20 +75,21 @@ public sealed class GlobalExceptionHandlerMiddleware(
     {
         var context = status.HttpContext;
         int code = context.Response.StatusCode;
-        var errorCode = code switch
-        {
-            400 => "VALIDATION_FAILED",
-            401 => "SESSION_EXPIRED",
-            403 => "ROLE_REQUIRED",
-            404 => "NOT_FOUND",
-            405 => "METHOD_NOT_ALLOWED",
-            415 => "UNSUPPORTED_MEDIA_TYPE",
-            500 => "INTERNAL_ERROR",
-            _ => $"HTTP_{code}"
-        };
-        var payload = ApiResponse<object?>.Fail(code, errorCode, ReasonPhrases.GetReasonPhrase(code), context.TraceIdentifier);
+        var payload = ApiResponse<object?>.Fail(code, ErrorCodeFor(code), ReasonPhrases.GetReasonPhrase(code), context.TraceIdentifier);
         return context.Response.WriteAsJsonAsync(payload, JsonOptions);
     }
+
+    private static string ErrorCodeFor(int statusCode) => statusCode switch
+    {
+        400 => "VALIDATION_FAILED",
+        401 => "SESSION_EXPIRED",
+        403 => "ROLE_REQUIRED",
+        404 => "NOT_FOUND",
+        405 => "METHOD_NOT_ALLOWED",
+        415 => "UNSUPPORTED_MEDIA_TYPE",
+        500 => "INTERNAL_ERROR",
+        _ => $"HTTP_{statusCode}"
+    };
 
     private static Task WriteErrorAsync(
         HttpContext context,
