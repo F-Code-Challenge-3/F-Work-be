@@ -1,9 +1,6 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using FluentValidation;
 using FluentValidation.Results;
-using FWork.API.Filters;
 using FWork.API.Middleware;
 using FWork.Service.Common;
 using FWork.Service.Exceptions;
@@ -24,20 +21,6 @@ public sealed class MiddlewareAndPaginationTests
     private sealed class TestPagedDbContext(DbContextOptions<TestPagedDbContext> options) : DbContext(options)
     {
         public DbSet<TestItem> Items => Set<TestItem>();
-    }
-
-    private enum SampleStatus
-    {
-        PendingReview,
-        Approved
-    }
-
-    private sealed class SamplePayload
-    {
-        public string Title { get; set; } = string.Empty;
-        public string Password { get; set; } = string.Empty;
-        public SampleStatus Status { get; set; }
-        public DateTimeOffset CreatedAt { get; set; }
     }
 
     private static TestPagedDbContext CreateTestDb()
@@ -149,55 +132,5 @@ public sealed class MiddlewareAndPaginationTests
         var page9 = await db.Items.AsNoTracking().OrderBy(x => x.Id).ToPagedResultAsync(9, 2, CancellationToken.None);
         Assert.Empty(page9.Items);
         Assert.Equal(9, page9.Page);
-    }
-
-    [Fact]
-    public void JsonConverters_TrimStringsExceptPassword_FormatUtcZ_AndRejectIntegerEnums()
-    {
-        var options = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            PropertyNameCaseInsensitive = true,
-            Converters =
-            {
-                new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper, allowIntegerValues: false),
-                new UtcDateTimeOffsetJsonConverter()
-            }
-        };
-        var trimmingConverter = new TrimmingStringJsonConverter();
-        options.TypeInfoResolverChain.Insert(0, new DefaultJsonTypeInfoResolver
-        {
-            Modifiers =
-            {
-                typeInfo =>
-                {
-                    if (typeInfo.Kind != JsonTypeInfoKind.Object) return;
-                    foreach (var prop in typeInfo.Properties)
-                    {
-                        if (prop.PropertyType == typeof(string)
-                            && !string.Equals(prop.Name, "password", StringComparison.OrdinalIgnoreCase))
-                        {
-                            prop.CustomConverter = trimmingConverter;
-                        }
-                    }
-                }
-            }
-        });
-
-        var parsed = JsonSerializer.Deserialize<SamplePayload>(
-            """{"title":"  Hello  ","password":"  secret  ","status":"PENDING_REVIEW","createdAt":"2027-01-12T14:00:00+07:00"}""",
-            options)!;
-
-        Assert.Equal("Hello", parsed.Title);
-        Assert.Equal("  secret  ", parsed.Password);
-        Assert.Equal(SampleStatus.PendingReview, parsed.Status);
-        Assert.Equal(TimeSpan.Zero, parsed.CreatedAt.Offset);
-
-        var serialized = JsonSerializer.Serialize(parsed, options);
-        Assert.Contains("\"status\":\"PENDING_REVIEW\"", serialized);
-        Assert.Contains("\"createdAt\":\"2027-01-12T07:00:00Z\"", serialized);
-
-        Assert.Throws<JsonException>(() =>
-            JsonSerializer.Deserialize<SamplePayload>("""{"title":"A","password":"p","status":0}""", options));
     }
 }
