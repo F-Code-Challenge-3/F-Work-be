@@ -186,6 +186,7 @@ Service ném exception, `GlobalExceptionHandlerMiddleware` đổi thành mã HTT
 | `ConflictException` | 409 | Trùng, sai trạng thái, bị người khác đổi trước |
 | `UnprocessableEntityException` | 422 | Vi phạm luật nghiệp vụ khác |
 | `TooManyRequestsException` | 429 | Hết lượt dùng |
+| `LlmException` | 503 | Gọi LLM lỗi, quá thời gian chờ hoặc câu trả lời sai khuôn |
 | Lỗi khác | 500 | Trả câu chung, chi tiết chỉ nằm trong log |
 
 ## 6. Phân quyền khi một tài khoản có hai vai trò
@@ -252,7 +253,7 @@ var claimed = await db.AiTasks
 ```
 
 - Nhận việc xong thì commit ngay, rồi mới gọi LLM. **Không giữ transaction trong lúc chờ LLM.**
-- Lỗi mạng, `429`, `5xx`: thử lại tối đa 3 lần, khoảng chờ tăng dần. Sai API key hoặc request sai: `FAILED` ngay.
+- `LlmException.IsTransient` là `true` (lỗi mạng, quá thời gian chờ, `429`, `5xx`, câu trả lời sai khuôn): thử lại tối đa 3 lần, khoảng chờ tăng dần. Là `false` (sai API key, request sai): `FAILED` ngay.
 - Tác vụ `PROCESSING` quá 5 phút được đưa về `QUEUED`.
 - Trước khi gọi LLM, kiểm tra lại đồng ý dùng AI còn hiệu lực và hồ sơ chưa bị rút.
 
@@ -260,7 +261,7 @@ FE biết tiến độ qua SignalR. Khi mở lại trang, FE gọi API lấy tr�
 
 ## 9. Gọi LLM an toàn
 
-`LlmService` là nơi duy nhất gọi nhà cung cấp, sau interface `ILlmService`. Nhờ đó test dùng được bản giả và đổi nhà cung cấp chỉ sửa một chỗ.
+`LlmService` là nơi duy nhất gọi nhà cung cấp, sau interface `ILlmService`. Nhờ đó test dùng được bản giả và đổi nhà cung cấp chỉ sửa một chỗ. Cấu hình `Llm:Provider` chọn bản thật (`Gemini`) hoặc bản giả (`Fake`).
 
 | Rủi ro | Cách hạn chế |
 |---|---|
@@ -268,7 +269,7 @@ FE biết tiến độ qua SignalR. Khi mở lại trang, FE gọi API lấy tr�
 | Thiếu công bằng | Che thông tin định danh, không có điểm tổng, không sắp xếp theo AI |
 | Chỉ dẫn chèn trong CV | Đặt CV vào khối dữ liệu riêng, LLM không có công cụ hay quyền gọi API, gắn cờ câu đáng ngờ |
 | Kết luận quá mức | Chỉ có `EVIDENCE_FOUND`, `PARTIAL`, `NOT_MENTIONED` |
-| Lộ dữ liệu | Không gửi eKYC, không log prompt có nội dung CV, đọc điều khoản lưu dữ liệu của nhà cung cấp |
+| Lộ dữ liệu | Không gửi eKYC, không log prompt có nội dung CV, gọi Gemini với `store=false`. Gói miễn phí cho Google đọc và dùng lại nội dung, nên chỉ gửi CV giả |
 
 Chống chèn chỉ dẫn không thể đạt 100%. Lớp bảo vệ chắc chắn nhất là **AI không có quyền làm gì**: module AI không được gọi hàm đổi trạng thái của `ApplicationService`.
 
@@ -310,7 +311,7 @@ Entity dự kiến: `Account`, `AccountRole`, `RefreshToken`, `CandidateProfile`
 
 ## 13. Test
 
-Ưu tiên test những chỗ sai là hỏng: chuyển trạng thái, phân quyền hai vai trò, che thông tin định danh, kiểm tra đoạn trích AI. Dùng `ILlmService` giả, test không gọi LLM thật.
+Ưu tiên test những chỗ sai là hỏng: chuyển trạng thái, phân quyền hai vai trò, che thông tin định danh, kiểm tra đoạn trích AI. Dùng `FakeLlmService`, test không gọi LLM thật.
 
 EF InMemory không kiểm tra unique index và khóa dòng. Các luật dựa vào chúng (nộp hai lần, hai worker) phải test với PostgreSQL thật: dùng `[PostgresFact]` thay cho `[Fact]`.
 

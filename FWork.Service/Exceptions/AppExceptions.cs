@@ -60,3 +60,15 @@ public sealed class TooManyRequestsException(
 {
     public int? RetryAfterSeconds { get; } = retryAfterSeconds;
 }
+
+// Message và ErrorCode đi vào log và bảng AiTask, nên không ghép prompt, nội dung CV hay câu trả lời của LLM vào đây.
+public sealed class LlmException(
+    string message,
+    string errorCode,
+    bool isTransient)
+    : AppException(message, errorCode, 503)
+{
+    // true: lỗi mạng, quá thời gian chờ, 429, 5xx, câu trả lời sai khuôn. Worker thử lại (BR-038).
+    // false: sai API key, request sai. Thử lại cũng vô ích.
+    public bool IsTransient { get; } = isTransient;
+}

@@ -6,6 +6,7 @@ using FWork.API.Services;
 using FWork.Repository;
 using FWork.Service.Common;
 using FWork.Service.Exceptions;
+using Google.GenAI;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +14,7 @@ using Applications = FWork.Service.ApplicationService;
 using Companies = FWork.Service.CompanyService;
 using Interviews = FWork.Service.InterviewService;
 using Jobs = FWork.Service.JobService;
+using Llm = FWork.Service.LlmService;
 using Verifications = FWork.Service.VerificationService;
 
 namespace FWork.API.Extensions;
@@ -113,6 +115,33 @@ public static class ServiceCollectionExtensions
             .AllowAnyMethod()
             .AllowCredentials()
             .WithExposedHeaders("Retry-After")));
+    }
+
+    public static IServiceCollection AddLlmModule(
+        this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+    {
+        // Máy dev mặc định dùng bản giả nên không cần API key. Trên server bắt buộc phải khai báo, để bản giả không chạy nhầm.
+        var provider = environment.IsDevelopment()
+            ? configuration["Llm:Provider"] ?? "Fake"
+            : configuration.GetRequiredSection("Llm:Provider").Value;
+
+        return provider switch
+        {
+            "Fake" => services.AddSingleton<Llm.ILlmService, Llm.FakeLlmService>(),
+            "Gemini" => AddGemini(services, configuration.GetSection(Llm.LlmOptions.SectionName)),
+            _ => throw new InvalidOperationException($"Llm:Provider does not support '{provider}'.")
+        };
+    }
+
+    private static IServiceCollection AddGemini(IServiceCollection services, IConfigurationSection llm)
+    {
+        var apiKey = llm["ApiKey"];
+        if (string.IsNullOrWhiteSpace(apiKey))
+            throw new InvalidOperationException("Llm:ApiKey must be configured when Llm:Provider is Gemini.");
+
+        services.Configure<Llm.LlmOptions>(llm);
+        services.AddSingleton(_ => new Client(apiKey: apiKey));
+        return services.AddSingleton<Llm.ILlmService, Llm.Service>();
     }
 
     public static IServiceCollection AddFWorkServices(this IServiceCollection services)
