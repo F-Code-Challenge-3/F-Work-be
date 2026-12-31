@@ -147,8 +147,13 @@ public static class ServiceCollectionExtensions
         return services.AddSingleton<Llm.ILlmService, Llm.Service>();
     }
 
-    public static IServiceCollection AddFWorkServices(this IServiceCollection services)
+    public static IServiceCollection AddFWorkServices(
+        this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
+        // Thư mục mặc định nằm cạnh app, nên deploy lại là mất CV. Trên server bắt buộc phải khai báo chỗ khác.
+        if (!environment.IsDevelopment() && string.IsNullOrWhiteSpace(configuration["FileStorage:BasePath"]))
+            throw new InvalidOperationException("FileStorage:BasePath must be configured outside Development.");
+
         services.AddOptions<FileStorage.FileStorageOptions>()
             .BindConfiguration(FileStorage.FileStorageOptions.SectionName);
         services.AddSingleton<FileStorage.IFileStorageService, FileStorage.LocalFileStorageService>();

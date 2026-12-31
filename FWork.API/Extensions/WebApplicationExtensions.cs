@@ -3,6 +3,7 @@ using FWork.API.Middleware;
 using FWork.Repository;
 using FWork.Repository.Entities;
 using FWork.Repository.Extensions;
+using FWork.Service.FileStorageService;
 using Microsoft.AspNetCore.Identity;
 
 namespace FWork.API.Extensions;
@@ -17,7 +18,8 @@ public static class WebApplicationExtensions
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             // Tài khoản mẫu dùng chung một mật khẩu, nên trên server lệnh này chỉ được tạo Admin.
             if (app.Environment.IsDevelopment())
-                await AppDbContextSeedData.SeedAsync(db, app.Configuration.GetRequiredSection("Seed:DemoPassword").Value!);
+                await AppDbContextSeedData.SeedAsync(db, app.Services.GetRequiredService<IFileStorageService>(),
+                    app.Configuration.GetRequiredSection("Seed:DemoPassword").Value!);
             else
                 await AppDbContextSeedData.SeedFirstAdminAsync(db,
                     app.Configuration.GetRequiredSection("Seed:AdminEmail").Value!,

@@ -6,8 +6,10 @@ using System.Text;
 using FWork.API;
 using FWork.Repository.Entities;
 using FWork.Service.ApplicationService;
+using FWork.Service.FileStorageService;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using FWork.Repository;
 using FWork.Repository.Enum;
@@ -23,6 +25,7 @@ public sealed class RecruitmentApiTests : IAsyncLifetime
 {
     private readonly string password = Guid.NewGuid().ToString("N");
     private readonly string key = Guid.NewGuid().ToString("N");
+    private readonly string storageDir = Path.Combine(Path.GetTempPath(), $"fwork-seed-tests-{Guid.NewGuid():N}");
     private AppDbContext db = null!;
     private WebApplicationFactory<Program> factory = null!;
 
@@ -34,7 +37,7 @@ public sealed class RecruitmentApiTests : IAsyncLifetime
         }.ConnectionString;
         db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
         await db.Database.MigrateAsync();
-        await AppDbContextSeedData.SeedAsync(db, password);
+        await AppDbContextSeedData.SeedAsync(db, Storage(), password);
         db.ChangeTracker.Clear();
         factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
             .UseSetting("ConnectionStrings:Default", connection)
@@ -42,9 +45,12 @@ public sealed class RecruitmentApiTests : IAsyncLifetime
             .UseSetting("Jwt:SecretKey", key));
     }
 
+    private LocalFileStorageService Storage() => new(Options.Create(new FileStorageOptions { BasePath = storageDir }));
+
     public async Task DisposeAsync()
     {
         if (factory != null) await factory.DisposeAsync();
+        if (Directory.Exists(storageDir)) Directory.Delete(storageDir, recursive: true);
         if (db == null) return;
         await db.Database.EnsureDeletedAsync();
         await db.DisposeAsync();
@@ -99,13 +105,13 @@ public sealed class RecruitmentApiTests : IAsyncLifetime
     [PostgresFact]
     public async Task Register_company_grants_recruiter_on_refresh_and_only_rejected_companies_can_resubmit()
     {
-        await AppDbContextSeedData.SeedAsync(db, password);
+        await AppDbContextSeedData.SeedAsync(db, Storage(), password);
         Assert.Equal(7, await db.Accounts.CountAsync());
         Assert.Equal(7, await db.Jobs.CountAsync());
         Assert.Equal(3, await db.Companies.CountAsync());
         Assert.Equal(3, await db.Cvs.CountAsync());
         foreach (var cv in await db.Cvs.ToListAsync())
-            Assert.Equal(cv.FileSize, new FileInfo(Path.Combine(AppContext.BaseDirectory, "private-storage", cv.StorageKey)).Length);
+            Assert.Equal(cv.FileSize, new FileInfo(Path.Combine(storageDir, cv.StorageKey)).Length);
         using var client = await Login("ungvien2");
         const string company = "recruiter/company";
         var dto = new { name = "Demo", taxCode = "MST-0004", address = "Huế" };

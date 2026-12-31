@@ -210,6 +210,16 @@ public class ApiStartupTests(WebApplicationFactory<Program> factory) : IClassFix
             () => server.Services.AddFrontendCors(server.Configuration, server.Environment));
         Assert.Contains("FrontendUrl", error.Message);
     }
+
+    [Fact]
+    public void Server_does_not_start_without_a_folder_for_cv_files()
+    {
+        var server = WebApplication.CreateEmptyBuilder(new() { EnvironmentName = "Production" });
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => server.Services.AddFWorkServices(server.Configuration, server.Environment));
+        Assert.Contains("FileStorage:BasePath", error.Message);
+    }
 }
 
 [Route("contract")]
