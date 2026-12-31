@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using FWork.Repository;
 using FWork.Repository.Entities;
@@ -42,7 +43,7 @@ public sealed class CvUploadTests : IDisposable
 
     private WebApplicationFactory<Program> CreateInMemoryFactory(
         string databaseName,
-        bool failOnCvInsert = false)
+        IInterceptor? interceptor = null)
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
             .UseSetting("ConnectionStrings:Default", "Host=localhost")
@@ -58,9 +59,9 @@ public sealed class CvUploadTests : IDisposable
                 services.AddDbContext<AppDbContext>(options =>
                 {
                     options.UseInMemoryDatabase(databaseName);
-                    if (failOnCvInsert)
+                    if (interceptor is not null)
                     {
-                        options.AddInterceptors(new FailingCvSaveInterceptor());
+                        options.AddInterceptors(interceptor);
                     }
                 });
             }));
@@ -101,11 +102,29 @@ public sealed class CvUploadTests : IDisposable
         if (!string.IsNullOrWhiteSpace(text))
         {
             var font = builder.AddStandard14Font(Standard14Font.Helvetica);
-            page.AddText(text, 12, new PdfPoint(40, 750), font);
+            foreach (var (index, line) in text.Split('\n').Index())
+            {
+                page.AddText(line, 12, new PdfPoint(40, 750 - index * 20), font);
+            }
         }
 
         return builder.Build();
     }
+
+    /// <summary>A hand-written PDF, for files that PdfDocumentBuilder refuses to create.</summary>
+    private static byte[] CreateRawPdf(string content, string resources = "", string moreObjects = "")
+        => Encoding.ASCII.GetBytes($"""
+            %PDF-1.7
+            1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+            2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+            3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> {resources} >> >> endobj
+            4 0 obj << /Length {content.Length} >> stream
+            {content}
+            endstream endobj
+            5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+            {moreObjects}
+            trailer << /Size 9 /Root 1 0 R >>
+            """);
 
     private static MultipartFormDataContent CreateForm(string? name, byte[]? fileBytes, string fileName = "cv.pdf")
     {
@@ -197,6 +216,79 @@ public sealed class CvUploadTests : IDisposable
     }
 
     [Fact]
+    public async Task Upload_keeps_each_pdf_line_on_its_own_line()
+    {
+        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"));
+        var (account, token) = await SeedAccountWithTokenAsync(factory.Services, "lines@example.com", [RoleType.CANDIDATE]);
+        using var client = factory.CreateClient();
+        SetBearer(client, token);
+
+        const string text = "Ho ten: Nguyen Van Mau\nDocker\nKubernetes";
+        using var form = CreateForm("CV Lines", CreateValidPdf(text));
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsync("/api/v1/candidate/cvs", form)).StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var saved = await db.Cvs.SingleAsync(c => c.AccountId == account.AccountId);
+        Assert.Equal(text, saved.TextContent);
+    }
+
+    [Fact]
+    public async Task Upload_accepts_a_pdf_that_uses_a_font_it_does_not_contain()
+    {
+        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"));
+        var (account, token) = await SeedAccountWithTokenAsync(factory.Services, "font@example.com", [RoleType.CANDIDATE]);
+        using var client = factory.CreateClient();
+        SetBearer(client, token);
+
+        var pdf = CreateRawPdf("BT /F1 12 Tf 40 700 Td (Docker) Tj /Missing 12 Tf 0 -20 Td (Kubernetes) Tj ET");
+        using var form = CreateForm("CV Missing Font", pdf);
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsync("/api/v1/candidate/cvs", form)).StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Cvs.SingleAsync(c => c.AccountId == account.AccountId);
+        Assert.Contains("Docker", saved.TextContent);
+    }
+
+    [Fact]
+    public async Task Upload_rejects_a_pdf_that_crashes_its_reader_and_the_api_keeps_running()
+    {
+        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"));
+        var (_, token) = await SeedAccountWithTokenAsync(factory.Services, "crash@example.com", [RoleType.CANDIDATE]);
+        using var client = factory.CreateClient();
+        SetBearer(client, token);
+
+        // Two forms that draw each other never stop, so PdfPig overflows the stack.
+        const string form = "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 5 >> stream";
+        var pdf = CreateRawPdf("/X Do", "/XObject << /X 6 0 R /Y 7 0 R >>",
+            $"6 0 obj {form}\n/Y Do\nendstream endobj\n7 0 obj {form}\n/X Do\nendstream endobj");
+        using var hostile = CreateForm("CV Crash", pdf);
+        var res = await client.PostAsync("/api/v1/candidate/cvs", hostile);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains(body.GetProperty("errors").EnumerateArray(), e => e.GetProperty("field").GetString() == "file");
+
+        using var normal = CreateForm("CV OK", CreateValidPdf("Docker"));
+        Assert.Equal(HttpStatusCode.Created, (await client.PostAsync("/api/v1/candidate/cvs", normal)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Upload_rejects_a_small_pdf_that_holds_a_huge_amount_of_text()
+    {
+        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"));
+        var (_, token) = await SeedAccountWithTokenAsync(factory.Services, "longtext@example.com", [RoleType.CANDIDATE]);
+        using var client = factory.CreateClient();
+        SetBearer(client, token);
+
+        using var form = CreateForm("CV Long", CreateRawPdf($"BT /F1 12 Tf 40 700 Td ({new string('A', 200_001)}) Tj ET"));
+        var res = await client.PostAsync("/api/v1/candidate/cvs", form);
+
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains(body.GetProperty("errors").EnumerateArray(), e => e.GetProperty("message").GetString() == "File PDF có quá nhiều chữ.");
+    }
+
+    [Fact]
     public async Task Upload_scanned_pdf_without_text_returns_201_with_hasText_false()
     {
         using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"));
@@ -250,11 +342,12 @@ public sealed class CvUploadTests : IDisposable
             Assert.Contains(body.GetProperty("errors").EnumerateArray(), e => e.GetProperty("field").GetString() == "file");
         }
 
-        // 3. Oversized 6 MB file
-        var oversized = new byte[6 * 1024 * 1024];
-        "%PDF-1.7\n"u8.CopyTo(oversized);
-        using (var form = CreateForm("Too Big", oversized, "big.pdf"))
+        // 3. Oversized files
+        foreach (var megabytes in new[] { 6, 11 })
         {
+            var oversized = new byte[megabytes * 1024 * 1024];
+            "%PDF-1.7\n"u8.CopyTo(oversized);
+            using var form = CreateForm("Too Big", oversized, "big.pdf");
             var res = await client.PostAsync("/api/v1/candidate/cvs", form);
             Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
             var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -350,7 +443,7 @@ public sealed class CvUploadTests : IDisposable
     [Fact]
     public async Task UC_10_EXC_3_deletes_saved_file_when_database_save_fails()
     {
-        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"), failOnCvInsert: true);
+        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"), new FailingCvSaveInterceptor());
         var (_, token) = await SeedAccountWithTokenAsync(factory.Services, "dbfail@example.com", [RoleType.CANDIDATE]);
         using var client = factory.CreateClient();
         SetBearer(client, token);
@@ -360,6 +453,22 @@ public sealed class CvUploadTests : IDisposable
 
         Assert.Equal(HttpStatusCode.InternalServerError, res.StatusCode);
         Assert.Empty(Directory.GetFiles(_storageDir));
+    }
+
+    [Fact]
+    public async Task Upload_keeps_the_file_when_the_error_comes_after_the_cv_is_saved()
+    {
+        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"), new FailAfterCvSaveInterceptor());
+        var (_, token) = await SeedAccountWithTokenAsync(factory.Services, "commit@example.com", [RoleType.CANDIDATE]);
+        using var client = factory.CreateClient();
+        SetBearer(client, token);
+
+        using var form = CreateForm("CV Saved", CreateValidPdf("Saved"));
+        Assert.Equal(HttpStatusCode.InternalServerError, (await client.PostAsync("/api/v1/candidate/cvs", form)).StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Cvs.SingleAsync();
+        Assert.True(File.Exists(Path.Combine(_storageDir, saved.StorageKey)));
     }
 
     [Fact]
@@ -505,5 +614,16 @@ public sealed class CvUploadTests : IDisposable
 
             return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
+    }
+
+    private sealed class FailAfterCvSaveInterceptor : SaveChangesInterceptor
+    {
+        public override ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData,
+            int result,
+            CancellationToken cancellationToken = default)
+            => eventData.Context!.ChangeTracker.Entries<FWork.Repository.Entities.Cv>().Any()
+                ? throw new DbUpdateException("Simulated connection loss after the commit.")
+                : base.SavedChangesAsync(eventData, result, cancellationToken);
     }
 }

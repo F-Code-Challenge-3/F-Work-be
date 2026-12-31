@@ -3,6 +3,7 @@ using FWork.Repository;
 using FWork.Repository.Entities;
 using FWork.Repository.Enum;
 using FWork.Service.AuthService.Validator;
+using FWork.Service.FileStorageService;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -30,7 +31,7 @@ public static class AppDbContextSeedData
         await db.SaveChangesAsync(ct);
     }
 
-    public static async Task SeedAsync(AppDbContext db, string password, CancellationToken ct = default)
+    public static async Task SeedAsync(AppDbContext db, IFileStorageService files, string password, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(password);
         ArgumentOutOfRangeException.ThrowIfLessThan(password.Length, 8);
@@ -66,17 +67,15 @@ public static class AppDbContextSeedData
             ReviewedAt = lastWeek,
         }));
 
-        var template = new FileInfo(Path.Combine(AppContext.BaseDirectory, "Demo", "Cv.pdf"));
-        var storage = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "private-storage"));
+        await using var template = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Demo", "Cv.pdf"));
         foreach (var account in new[] { candidate1, candidate3, both })
         {
-            var key = $"demo-{account.AccountId:N}.pdf";
-            template.CopyTo(Path.Combine(storage.FullName, key));
+            template.Position = 0;
             account.Cvs.Add(new Cv
             {
                 CvId = Guid.NewGuid(),
                 Name = "CV Frontend",
-                StorageKey = key,
+                StorageKey = await files.SaveAsync(template, ct),
                 TextContent = "React, JavaScript, HTML and CSS. Library management portal.",
                 FileSize = checked((int)template.Length),
                 UploadedAt = lastWeek

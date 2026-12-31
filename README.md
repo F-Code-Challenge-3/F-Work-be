@@ -51,6 +51,7 @@ The API does not start if one of these is missing.
 | `ConnectionStrings:Default` | None | PostgreSQL connection string |
 | `Jwt:SecretKey` | None | Random signing secret, at least 32 characters |
 | `FrontendUrl` | `http://localhost:5173`, in Development only | The only address allowed to call the API from a browser. No `/` at the end |
+| `FileStorage:BasePath` | `private-storage` next to the app, in Development only | Folder for uploaded CVs. On a server, use one that a new deployment does not wipe |
 | `Llm:Provider` | `Fake`, in Development only | `Gemini`, or `Fake`, which calls no real LLM |
 | `Llm:ApiKey` | None | Gemini API key. Only needed with `Gemini` |
 
@@ -67,7 +68,7 @@ To call the real Gemini, create a key at <https://aistudio.google.com/apikey>, t
 
 On a server, use environment variables and replace `:` with `__`, for example `ConnectionStrings__Default`. Create the first Admin once: set `Seed__AdminEmail` and `Seed__AdminPassword` (8 to 100 characters) and run `dotnet FWork.API.dll seed`. Outside Development this command creates only that account, and does nothing if an Admin already exists. Serve the API over HTTPS for the Secure refresh cookie. Access tokens last 15 minutes and refresh cookies last 7 days. The maintenance worker closes expired jobs and notifies both parties of overdue offers every 5 minutes by default (`Maintenance:IntervalMinutes`).
 
-Optional CV storage: uploaded PDF files are stored outside the web root under `private-storage` next to the app by default (`FileStorage:BasePath`).
+Each uploaded CV is read in a separate process that the API starts with `dotnet FWork.API.dll read-pdf`, so `dotnet` must be on the `PATH`. At most two run at a time, and a hostile file can use about 300 MB of RAM before it is stopped.
 
 ## Daily commands
 

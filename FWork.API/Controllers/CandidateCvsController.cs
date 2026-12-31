@@ -10,7 +10,8 @@ namespace FWork.API.Controllers;
 [Authorize(Policy = AuthConstants.CandidatePolicy)]
 public sealed class CandidateCvsController(Cvs.ICvService cvService) : ApiControllerBase
 {
-    private const long MaxUploadRequestBytes = 10 * 1024 * 1024;
+    // Well above the 5 MB limit of a CV, so a file that is too large gets an error on the file field instead of a dropped connection.
+    private const long MaxUploadRequestBytes = 30 * 1024 * 1024;
 
     [HttpPost]
     [RequestSizeLimit(MaxUploadRequestBytes)]

@@ -51,7 +51,7 @@ public sealed class Service(
             {
                 try
                 {
-                    textContent = PdfTextExtractor.ExtractTextOrThrow(pdfBytes);
+                    textContent = await PdfTextExtractor.ExtractTextOrThrowAsync(pdfBytes, logger, ct);
                 }
                 catch (InvalidDataException ex)
                 {
@@ -118,7 +118,13 @@ public sealed class Service(
         }
         catch
         {
-            await TryDeleteOrphanAsync(storageKey);
+            // When the CV row is written and only the commit reports an error, the database may still have kept the row.
+            // A leftover file is better than a lost CV.
+            if (db.ChangeTracker.Entries<Cv>().All(e => e.State != EntityState.Unchanged))
+            {
+                await TryDeleteOrphanAsync(storageKey);
+            }
+
             throw;
         }
     }
