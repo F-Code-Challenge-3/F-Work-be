@@ -1,6 +1,7 @@
 using FluentValidation;
 using FWork.Repository;
 using FWork.Repository.Entities;
+using FWork.Repository.Enum;
 using FWork.Repository.Extensions;
 using FWork.Service.Common;
 using FWork.Service.CvService.Validator;
@@ -15,9 +16,26 @@ public sealed class Service(
     AppDbContext db,
     IFileStorageService fileStorage,
     IValidator<Request.UploadCvRequest> uploadValidator,
+    IValidator<Request.RenameCvRequest> renameValidator,
     ILogger<Service> logger) : ICvService
 {
     private const int MaxActiveCvs = 5;
+
+    public async Task<IReadOnlyList<Response.CvItem>> GetListAsync(Guid accountId, CancellationToken ct)
+        => await db.Cvs
+            .AsNoTracking()
+            .Where(c => c.AccountId == accountId && c.DeletedAt == null)
+            .OrderByDescending(c => c.UploadedAt)
+            .ThenByDescending(c => c.CvId)
+            .Select(c => new Response.CvItem
+            {
+                CvId = c.CvId,
+                Name = c.Name,
+                FileSize = c.FileSize,
+                HasText = c.TextContent != null,
+                UploadedAt = c.UploadedAt
+            })
+            .ToListAsync(ct);
 
     public async Task<Response.CvItem> UploadAsync(
         Guid accountId,
@@ -129,6 +147,96 @@ public sealed class Service(
         }
     }
 
+    public async Task<Response.CvItem> RenameAsync(
+        Guid accountId,
+        Guid cvId,
+        Request.RenameCvRequest request,
+        CancellationToken ct)
+    {
+        await ValidationHelper.ValidateOrThrowAsync(renameValidator, request, ct);
+
+        var cv = await db.Cvs
+            .FirstOrDefaultAsync(c => c.CvId == cvId && c.AccountId == accountId && c.DeletedAt == null, ct)
+            ?? throw CvNotFound();
+
+        cv.Name = request.Name.Trim();
+        await db.SaveChangesAsync(ct);
+
+        return new Response.CvItem
+        {
+            CvId = cv.CvId,
+            Name = cv.Name,
+            FileSize = cv.FileSize,
+            HasText = cv.TextContent is not null,
+            UploadedAt = cv.UploadedAt
+        };
+    }
+
+    public async Task DeleteAsync(Guid accountId, Guid cvId, CancellationToken ct)
+    {
+        string? storageKeyToDelete = null;
+
+        await using (var tx = await db.BeginTransactionIfRelationalAsync(ct))
+        {
+            var rows = db.Cvs.Where(c => c.CvId == cvId && c.AccountId == accountId && c.DeletedAt == null);
+            await db.LockRowsAsync(rows, c => c.CvId, ct);
+
+            var cv = await rows.SingleOrDefaultAsync(ct) ?? throw CvNotFound();
+
+            var isUsedByApplication = await db.Applications.AnyAsync(a => a.CvId == cvId, ct);
+            if (isUsedByApplication)
+            {
+                // Preserve the CV record and file so existing applications can still open the submitted PDF (BR-020, BR-047).
+                cv.DeletedAt = DateTimeOffset.UtcNow;
+            }
+            else
+            {
+                storageKeyToDelete = cv.StorageKey;
+                db.Cvs.Remove(cv);
+            }
+
+            await db.SaveAndCommitAsync(tx, ct);
+        }
+
+        // Delete the physical file only after DB commit succeeds so a failed commit never breaks the DB row.
+        if (storageKeyToDelete is not null)
+        {
+            await TryDeleteFileAsync(storageKeyToDelete, "after deleting CV record");
+        }
+    }
+
+    public async Task<Response.CvFileResult> OpenFileAsync(Guid accountId, Guid cvId, CancellationToken ct)
+    {
+        var cv = await db.Cvs
+            .AsNoTracking()
+            .Where(c => c.CvId == cvId && c.AccountId == accountId && c.DeletedAt == null)
+            .Select(c => new { c.Name, c.StorageKey })
+            .FirstOrDefaultAsync(ct)
+            ?? throw CvNotFound();
+
+        var stream = await fileStorage.OpenReadAsync(cv.StorageKey, ct) ?? throw CvNotFound();
+
+        try
+        {
+            db.AccessLogs.Add(new AccessLog
+            {
+                AccessLogId = Guid.NewGuid(),
+                AccountId = accountId,
+                ResourceType = AccessLogResourceType.CV,
+                ResourceId = cvId,
+                AccessedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            await stream.DisposeAsync();
+            throw;
+        }
+
+        return new Response.CvFileResult(stream, BuildDownloadFileName(cv.Name));
+    }
+
     private static async Task<byte[]> ReadBoundedAsync(Stream stream, int maxBytes, CancellationToken ct)
     {
         using var buffer = new MemoryStream();
@@ -150,7 +258,10 @@ public sealed class Service(
         return buffer.ToArray();
     }
 
-    private async Task TryDeleteOrphanAsync(string storageKey)
+    private Task TryDeleteOrphanAsync(string storageKey)
+        => TryDeleteFileAsync(storageKey, "after database failure");
+
+    private async Task TryDeleteFileAsync(string storageKey, string context)
     {
         try
         {
@@ -158,9 +269,29 @@ public sealed class Service(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to delete orphaned CV file {StorageKey} after database failure.", storageKey);
+            logger.LogWarning(ex, "Failed to delete CV file {StorageKey} {Context}.", storageKey, context);
         }
     }
+
+    private static string BuildDownloadFileName(string name)
+    {
+        var sanitized = new string(name
+            .Select(ch => Path.GetInvalidFileNameChars().Contains(ch) || char.IsControl(ch) ? '_' : ch)
+            .ToArray())
+            .Trim();
+
+        if (string.IsNullOrWhiteSpace(sanitized))
+        {
+            return "cv.pdf";
+        }
+
+        return sanitized.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+            ? sanitized
+            : $"{sanitized}.pdf";
+    }
+
+    private static NotFoundException CvNotFound()
+        => new("CV not found.", "CV_NOT_FOUND");
 
     private static UnprocessableEntityException CvLimitReached()
         => new("Bạn đã lưu tối đa 5 CV. Vui lòng xóa bớt trước khi tải lên.", "CV_LIMIT_REACHED");

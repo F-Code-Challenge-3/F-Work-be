@@ -158,6 +158,7 @@ public static class ServiceCollectionExtensions
             .BindConfiguration(FileStorage.FileStorageOptions.SectionName);
         services.AddSingleton<FileStorage.IFileStorageService, FileStorage.LocalFileStorageService>();
         services.TryAddScoped<FluentValidation.IValidator<Cvs.Request.UploadCvRequest>, Cvs.Validator.UploadCvRequestValidator>();
+        services.TryAddScoped<FluentValidation.IValidator<Cvs.Request.RenameCvRequest>, Cvs.Validator.RenameCvRequestValidator>();
         services.AddScoped<Cvs.ICvService, Cvs.Service>();
         services.AddScoped<Companies.ICompanyService, Companies.Service>();
         services.AddScoped<Jobs.IJobService, Jobs.Service>();

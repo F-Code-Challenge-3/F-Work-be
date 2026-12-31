@@ -10,4 +10,6 @@ public static class Response
         public bool HasText { get; init; }
         public DateTimeOffset UploadedAt { get; init; }
     }
+
+    public sealed record CvFileResult(Stream Content, string FileName);
 }
