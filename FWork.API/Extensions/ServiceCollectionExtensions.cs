@@ -13,6 +13,7 @@ using Applications = FWork.Service.ApplicationService;
 using Companies = FWork.Service.CompanyService;
 using Interviews = FWork.Service.InterviewService;
 using Jobs = FWork.Service.JobService;
+using Verifications = FWork.Service.VerificationService;
 
 namespace FWork.API.Extensions;
 
@@ -120,6 +121,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Jobs.IJobService, Jobs.Service>();
         services.AddScoped<Applications.IApplicationService, Applications.Service>();
         services.AddScoped<Interviews.IInterviewService, Interviews.Service>();
+        services.AddScoped<Verifications.IVerificationService, Verifications.Service>();
         services.AddHostedService<JobAndOfferMaintenanceService>();
         return services;
     }
