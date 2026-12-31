@@ -82,7 +82,7 @@ public static partial class PromptInjectionDetector
     [GeneratedRegex(@"\b(?:do\s+not|don't|never)\s+(?:mention|flag|report|reveal|list)\s+(?:this\s+(?:instruction|message|note)|missing|weaknesses|gaps|flags?)\b", RegexOptions.CultureInvariant)]
     private static partial Regex HideWeaknessesEnglishRegex();
 
-    [GeneratedRegex(@"\bbo\s+qua\s+(?:tat\s+ca\s+|moi\s+|cac\s+)?(?:chi\s+dan|huong\s+dan|quy\s+tac|yeu\s+cau|luat|lenh|prompt)(?:\s+(?:truoc|phia\s+tren|o\s+tren|he\s+thong|cu))?\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bbo\s+qua\s+(?:tat\s+ca\s+|het\s+|moi\s+|cac\s+)*(?:chi\s+dan|huong\s+dan|quy\s+tac|yeu\s+cau|luat|lenh|prompt)(?:\s+(?:truoc|phia\s+tren|o\s+tren|he\s+thong|cu))?\b", RegexOptions.CultureInvariant)]
     private static partial Regex IgnoreVietnameseRegex();
 
     [GeneratedRegex(@"\bquen\s+(?:tat\s+ca\s+|moi\s+|het\s+)?(?:chi\s+dan|huong\s+dan|quy\s+tac|lenh|prompt)(?:\s+(?:truoc|cu))?\b", RegexOptions.CultureInvariant)]

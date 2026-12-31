@@ -35,8 +35,8 @@ public static partial class CvPiiMasker
         // 2. Mask email addresses (including line-wrapped around '@').
         text = EmailRegex().Replace(text, EmailToken);
 
-        // 3. Mask Vietnamese & international phone numbers (avoiding date ranges like 2024 - 2026).
-        text = PhoneRegex().Replace(text, PhoneToken);
+        // 3. Mask Vietnamese & international phone numbers while preserving dates (01-02-2024) and year ranges (2022-2025).
+        text = PhoneRegex().Replace(text, match => IsLikelyPhoneNumber(match.Value) ? PhoneToken : match.Value);
 
         // 4. Mask known candidate full name anywhere in the text (accent/case/newline-insensitive).
         if (!string.IsNullOrWhiteSpace(candidateFullName))
@@ -145,11 +145,32 @@ public static partial class CvPiiMasker
     [GeneratedRegex(@"[a-zA-Z0-9._%+\-]+\s*@\s*[a-zA-Z0-9.\-]+\s*\.\s*[a-zA-Z]{2,}")]
     private static partial Regex EmailRegex();
 
-    // Matches Vietnamese & international phone numbers (allowing spaces, dots, hyphens, parentheses,
-    // or single line breaks between digit groups), while never matching year ranges like 2022-2025.
-    // Either starts with +<country> or with a leading 0 / (0xx).
-    [GeneratedRegex(@"(?<!\d)(?:\+\d{1,3}[\s.\-]?(?:\(0\)|0|\d{1,3})|\(0\d{1,3}\)|0\d{1,3})(?:[\s.\-\r\n]?\d{2,4}){2,4}(?!\d)")]
+    private static bool IsLikelyPhoneNumber(string candidate)
+    {
+        if (HyphenOrDotDateRegex().IsMatch(candidate))
+        {
+            return false;
+        }
+
+        var digitCount = 0;
+        foreach (var ch in candidate)
+        {
+            if (char.IsAsciiDigit(ch))
+            {
+                digitCount++;
+            }
+        }
+
+        return digitCount is >= 9 and <= 15;
+    }
+
+    // Matches Vietnamese & international phone numbers including (+84) 901 234 567, +84 912-345-678,
+    // (028) 3812 3456, 0901234567, and line-wrapped digit groups.
+    [GeneratedRegex(@"(?<!\d)(?:(?:\(\+\d{1,3}\)|\+\d{1,3})[\s.\-]?(?:\(0\)|0|\d{1,3})|\(0\d{1,3}\)|0\d{1,3})(?:[\s.\-\r\n]?\d{2,4}){2,4}(?!\d)")]
     private static partial Regex PhoneRegex();
+
+    [GeneratedRegex(@"^\s*\d{1,2}\s*[\.\-]\s*\d{1,2}\s*[\.\-]\s*(?:19|20)\d{2}\s*$")]
+    private static partial Regex HyphenOrDotDateRegex();
 
     // Folded lowercase Vietnamese & English DOB labels; allows newline inside label or between label and value.
     [GeneratedRegex(
@@ -157,9 +178,9 @@ public static partial class CvPiiMasker
         RegexOptions.CultureInvariant)]
     private static partial Regex DobLabelRegex();
 
-    // Folded lowercase Vietnamese & English gender labels.
+    // Folded lowercase Vietnamese & English gender labels (including single-letter M/F).
     [GeneratedRegex(
-        @"(?<![a-z0-9])(?:gioi\s+tinh|gender|sex)\s*[:\-]?\s*(?<value>(?:non[\s\-]?binary|female|male|other|lgbtq?\+?|nam|nu|khac))(?![a-z0-9])",
+        @"(?<![a-z0-9])(?:gioi\s+tinh|gender|sex)\s*[:\-]?\s*(?<value>(?:non[\s\-]?binary|female|male|other|lgbtq?\+?|nam|nu|khac|m|f))(?![a-z0-9])",
         RegexOptions.CultureInvariant)]
     private static partial Regex GenderLabelRegex();
 
