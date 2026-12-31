@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -8,23 +9,21 @@ internal static partial class VietnameseTextNormalizer
     private static readonly Dictionary<char, char> FoldMap = BuildFoldMap();
 
     /// <summary>
-    /// Normalizes text to NFC and strips zero-width / soft-hyphen evasion characters.
+    /// Normalizes text to NFC and strips invisible characters (zero-width, soft-hyphen, text direction) used for evasion.
     /// </summary>
     public static string NormalizeClean(string text)
     {
-        var nfc = text.Normalize(NormalizationForm.FormC);
-        var sb = new StringBuilder(nfc.Length);
-        foreach (var ch in nfc)
+        // EnumerateRunes turns broken surrogates into U+FFFD, which Normalize would otherwise reject with an exception.
+        var sb = new StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
         {
-            if (IsInvisibleChar(ch))
+            if (Rune.GetUnicodeCategory(rune) != UnicodeCategory.Format)
             {
-                continue;
+                sb.Append(rune.ToString());
             }
-
-            sb.Append(ch);
         }
 
-        return sb.ToString();
+        return sb.ToString().Normalize(NormalizationForm.FormC);
     }
 
     /// <summary>
@@ -50,9 +49,6 @@ internal static partial class VietnameseTextNormalizer
         return MultiWhitespaceRegex().Replace(folded, " ").Trim();
     }
 
-    private static bool IsInvisibleChar(char ch)
-        => ch is '\u200B' or '\u200C' or '\u200D' or '\u2060' or '\uFEFF' or '\u00AD';
-
     private static Dictionary<char, char> BuildFoldMap()
     {
         var map = new Dictionary<char, char>();
@@ -63,6 +59,7 @@ internal static partial class VietnameseTextNormalizer
         MapGroup(map, "ùúủũụưừứửữự", 'u');
         MapGroup(map, "ỳýỷỹỵ", 'y');
         map['đ'] = 'd';
+        map['’'] = '\'';
         return map;
     }
 
