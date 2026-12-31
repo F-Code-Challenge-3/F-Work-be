@@ -9,9 +9,12 @@ using FWork.Service.Exceptions;
 using Google.GenAI;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Applications = FWork.Service.ApplicationService;
 using Companies = FWork.Service.CompanyService;
+using Cvs = FWork.Service.CvService;
+using FileStorage = FWork.Service.FileStorageService;
 using Interviews = FWork.Service.InterviewService;
 using Jobs = FWork.Service.JobService;
 using Llm = FWork.Service.LlmService;
@@ -146,6 +149,11 @@ public static class ServiceCollectionExtensions
 
     public static IServiceCollection AddFWorkServices(this IServiceCollection services)
     {
+        services.AddOptions<FileStorage.FileStorageOptions>()
+            .BindConfiguration(FileStorage.FileStorageOptions.SectionName);
+        services.AddSingleton<FileStorage.IFileStorageService, FileStorage.LocalFileStorageService>();
+        services.TryAddScoped<FluentValidation.IValidator<Cvs.Request.UploadCvRequest>, Cvs.Validator.UploadCvRequestValidator>();
+        services.AddScoped<Cvs.ICvService, Cvs.Service>();
         services.AddScoped<Companies.ICompanyService, Companies.Service>();
         services.AddScoped<Jobs.IJobService, Jobs.Service>();
         services.AddScoped<Applications.IApplicationService, Applications.Service>();

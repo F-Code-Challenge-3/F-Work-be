@@ -67,6 +67,8 @@ To call the real Gemini, create a key at <https://aistudio.google.com/apikey>, t
 
 On a server, use environment variables and replace `:` with `__`, for example `ConnectionStrings__Default`. Create the first Admin once: set `Seed__AdminEmail` and `Seed__AdminPassword` (8 to 100 characters) and run `dotnet FWork.API.dll seed`. Outside Development this command creates only that account, and does nothing if an Admin already exists. Serve the API over HTTPS for the Secure refresh cookie. Access tokens last 15 minutes and refresh cookies last 7 days. The maintenance worker closes expired jobs and notifies both parties of overdue offers every 5 minutes by default (`Maintenance:IntervalMinutes`).
 
+Optional CV storage: uploaded PDF files are stored outside the web root under `private-storage` next to the app by default (`FileStorage:BasePath`).
+
 ## Daily commands
 
 ```bash
