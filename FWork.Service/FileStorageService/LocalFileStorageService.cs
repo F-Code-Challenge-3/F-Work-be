@@ -4,7 +4,11 @@ namespace FWork.Service.FileStorageService;
 
 public sealed class LocalFileStorageService(IOptions<FileStorageOptions> options) : IFileStorageService
 {
-    private readonly string _basePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Value.BasePath));
+    private readonly string _basePath = Path.TrimEndingDirectorySeparator(
+        Path.GetFullPath(
+            string.IsNullOrWhiteSpace(options.Value.BasePath)
+                ? FileStorageOptions.DefaultBasePath
+                : options.Value.BasePath));
 
     public async Task<string> SaveAsync(Stream content, CancellationToken ct)
     {

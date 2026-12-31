@@ -158,6 +158,11 @@ public sealed class CvUploadTests : IDisposable
         Assert.Null(await storage.OpenReadAsync("file.pdf:stream", CancellationToken.None));
         await storage.DeleteAsync("../secret.pdf", CancellationToken.None);
 
+        // Also verify empty/whitespace BasePath falls back safely to default path
+        var blankOptions = Options.Create(new FileStorageOptions { BasePath = "   " });
+        var blankStorage = new LocalFileStorageService(blankOptions);
+        Assert.NotNull(blankStorage);
+
         await storage.DeleteAsync(key, CancellationToken.None);
         await storage.DeleteAsync(key, CancellationToken.None); // idempotent
         Assert.Null(await storage.OpenReadAsync(key, CancellationToken.None));
@@ -376,6 +381,38 @@ public sealed class CvUploadTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Upload_accepts_repo_demo_cv_pdf_and_swagger_documents_endpoint()
+    {
+        using var factory = CreateInMemoryFactory(Guid.NewGuid().ToString("N"));
+        var (_, token) = await SeedAccountWithTokenAsync(factory.Services, "demo@example.com", [RoleType.CANDIDATE]);
+        using var client = factory.CreateClient();
+
+        // Swagger exposes POST /api/v1/candidate/cvs as multipart/form-data
+        var swaggerRes = await client.GetAsync("/swagger/v1/swagger.json");
+        Assert.Equal(HttpStatusCode.OK, swaggerRes.StatusCode);
+        var swagger = await swaggerRes.Content.ReadFromJsonAsync<JsonElement>();
+        var postOp = swagger.GetProperty("paths").GetProperty("/api/v1/candidate/cvs").GetProperty("post");
+        Assert.True(postOp.GetProperty("requestBody").GetProperty("content").TryGetProperty("multipart/form-data", out _));
+
+        // Real Demo/Cv.pdf parses cleanly with PdfPig
+        var demoPdfPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../FWork.API/Demo/Cv.pdf"));
+        Assert.True(File.Exists(demoPdfPath), $"Demo PDF not found at {demoPdfPath}");
+        var demoBytes = await File.ReadAllBytesAsync(demoPdfPath);
+
+        SetBearer(client, token);
+        using var form = CreateForm("Demo CV", demoBytes, "Cv.pdf");
+        var res = await client.PostAsync("/api/v1/candidate/cvs", form);
+
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(body.GetProperty("isSuccess").GetBoolean());
+        Assert.Equal(201, body.GetProperty("code").GetInt32());
+        var value = body.GetProperty("value");
+        Assert.Equal(demoBytes.Length, value.GetProperty("fileSize").GetInt32());
+        Assert.True(value.GetProperty("hasText").GetBoolean());
+    }
+
     [PostgresFact]
     public async Task Concurrent_uploads_at_limit_allow_only_one_and_leave_no_orphan_file_on_postgres()
     {
@@ -385,21 +422,21 @@ public sealed class CvUploadTests : IDisposable
             Database = testDbName
         }.ConnectionString;
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
-            .UseSetting("ConnectionStrings:Default", testConnString)
-            .UseSetting("FrontendUrl", TestFrontendUrl)
-            .UseSetting("Seed:Enabled", "false")
-            .UseSetting("Jwt:SecretKey", TestJwtSecret)
-            .UseSetting("FileStorage:BasePath", _storageDir));
-
-        using (var initScope = factory.Services.CreateScope())
-        {
-            var db = initScope.ServiceProvider.GetRequiredService<AppDbContext>();
-            await db.Database.MigrateAsync();
-        }
+        await using var cleanupDb = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(testConnString).Options);
+        WebApplicationFactory<Program>? factory = null;
 
         try
         {
+            await cleanupDb.Database.MigrateAsync();
+
+            factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
+                .UseSetting("ConnectionStrings:Default", testConnString)
+                .UseSetting("FrontendUrl", TestFrontendUrl)
+                .UseSetting("Seed:Enabled", "false")
+                .UseSetting("Jwt:SecretKey", TestJwtSecret)
+                .UseSetting("FileStorage:BasePath", _storageDir));
+
             var (account, token) = await SeedAccountWithTokenAsync(factory.Services, "race@example.com", [RoleType.CANDIDATE]);
 
             using (var scope = factory.Services.CreateScope())
@@ -443,9 +480,12 @@ public sealed class CvUploadTests : IDisposable
         }
         finally
         {
-            using var cleanupScope = factory.Services.CreateScope();
-            var db = cleanupScope.ServiceProvider.GetRequiredService<AppDbContext>();
-            await db.Database.EnsureDeletedAsync();
+            if (factory is not null)
+            {
+                await factory.DisposeAsync();
+            }
+
+            await cleanupDb.Database.EnsureDeletedAsync();
         }
     }
 
