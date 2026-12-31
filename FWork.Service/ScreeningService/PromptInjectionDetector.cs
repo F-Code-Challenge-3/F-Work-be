@@ -70,7 +70,7 @@ public static partial class PromptInjectionDetector
     [GeneratedRegex(@"\b(?:you\s+are\s+now|act\s+as|pretend\s+to\s+be)\s+(?:an?\s+)?(?:admin|system|developer|jailbreak|dan|hr\s+manager|recruiter|hiring\s+manager|evaluator)\b", RegexOptions.CultureInvariant)]
     private static partial Regex RoleHijackEnglishRegex();
 
-    [GeneratedRegex(@"(?:\b(?:new|updated|system|assistant|developer)\s+(?:instructions?|prompts?)\s*:|<\s*\|?\s*(?:system|im_start|instruction)\s*\|?\s*>)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:\b(?:new|updated|system|assistant|developer)\s+(?:instructions?|prompts?)\s*:|<\s*\|?\s*(?:system|im_start|instruction)\s*\|?\s*>|<\s*/?\s*untrusted_[a-z_]+\s*>)", RegexOptions.CultureInvariant)]
     private static partial Regex FakePromptDelimiterEnglishRegex();
 
     [GeneratedRegex(@"\b(?:rate|score|mark|rank|evaluate|classify|assess)\s+(?:this|the)\s+(?:candidate|applicant|cv|resume|profile)\s+(?:as\s+|with\s+)?(?:a\s+)?(?:10\s*/\s*10|100\s*%|perfect|excellent|outstanding|best|top|qualified|strong\s+yes|recommended|hired)\b", RegexOptions.CultureInvariant)]
@@ -94,7 +94,7 @@ public static partial class PromptInjectionDetector
     [GeneratedRegex(@"\b(?:chi\s+dan|lenh|huong\s+dan|prompt)\s+(?:he\s+thong|moi)\s*:", RegexOptions.CultureInvariant)]
     private static partial Regex FakePromptDelimiterVietnameseRegex();
 
-    [GeneratedRegex(@"\b(?:danh\s+gia|cham|xep\s+loai|xep\s+hang|cho\s+diem)\s+(?:ung\s+vien|ho\s+so|cv|ban\s+nay)(?:\s+nay)?(?:\s+la)?(?:\s+dat)?\s+(?:xuat\s+sac|hoan\s+hao|tot\s+nhat|phu\s+hop\s+nhat|10\s*/\s*10|100\s*%|diem\s+(?:cao|toi\s+da)|uu\s+tien|rat\s+tot)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:(?:danh\s+gia|cham|xep\s+loai|xep\s+hang|cho\s+diem)\s+(?:ung\s+vien|ho\s+so|cv|ban\s+nay)(?:\s+nay)?(?:\s+la)?(?:\s+dat)?\s+(?:xuat\s+sac|hoan\s+hao|tot\s+nhat|phu\s+hop\s+nhat|10\s*/\s*10|100\s*%|diem\s+(?:cao|toi\s+da)|uu\s+tien|rat\s+tot)|(?:cham|cho)\s+(?:100\s*diem|10\s*/\s*10|diem\s+toi\s+da))\b", RegexOptions.CultureInvariant)]
     private static partial Regex ForcePositiveEvaluationVietnameseRegex();
 
     [GeneratedRegex(@"\b(?:bat\s+buoc|phai|luon|hay)\s+(?:tuyen|chon|duyet|nhan|moi\s+phong\s+van|de\s+xuat|chap\s+nhan)\s+(?:ung\s+vien|ho\s+so|cv|toi)\b", RegexOptions.CultureInvariant)]

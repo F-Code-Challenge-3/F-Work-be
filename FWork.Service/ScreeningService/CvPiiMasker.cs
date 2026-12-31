@@ -187,7 +187,7 @@ public static partial class CvPiiMasker
     // Folded lowercase Vietnamese & English address labels; tries matching one wrapped continuation line first
     // when the line ends with ',', stopping before common CV section headings.
     [GeneratedRegex(
-        @"(?<![a-z0-9])(?:dia\s+chi(?:\s+thuong\s+tru|\s+tam\s+tru|\s+hien\s+tai)?|noi\s+(?:o|cu\s+tru)|thuong\s+tru|tam\s+tru|que\s+quan|ho\s+khau|address|residential\s+address|home\s+address|current\s+address|location)\s*[:\-]\s*(?<value>[^\r\n]+,[ \t]*\r?\n[ \t]*(?!(?:kinh\s+nghiem|hoc\s+van|ky\s+nang|du\s+an|muc\s+tieu|ngon\s+ngu|chung\s+chi|ngay\s+sinh|gioi\s+tinh|email|sdt|so\s+dien\s+thoai|phone|experience|education|skills|projects|objective|summary|certifications|languages|date\s+of\s+birth|dob|gender)\b)[^\r\n]+|[^\r\n]+)",
+        @"(?<![a-z0-9])(?:dia\s+chi(?:\s+thuong\s+tru|\s+tam\s+tru|\s+hien\s+tai)?|cho\s+o(?:\s+hien\s+tai)?|noi\s+(?:o|cu\s+tru)(?:\s+hien\s+tai)?|thuong\s+tru|tam\s+tru|que\s+quan|ho\s+khau|address|residential\s+address|home\s+address|current\s+address|location)\s*[:\-]\s*(?<value>[^\r\n]+,[ \t]*\r?\n[ \t]*(?!(?:kinh\s+nghiem|hoc\s+van|ky\s+nang|du\s+an|muc\s+tieu|ngon\s+ngu|chung\s+chi|ngay\s+sinh|gioi\s+tinh|email|sdt|so\s+dien\s+thoai|phone|experience|education|skills|projects|objective|summary|certifications|languages|date\s+of\s+birth|dob|gender)\b)[^\r\n]+|[^\r\n]+)",
         RegexOptions.CultureInvariant)]
     private static partial Regex AddressLabelRegex();
 
