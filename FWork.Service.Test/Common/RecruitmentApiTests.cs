@@ -7,10 +7,12 @@ using FWork.API;
 using FWork.Repository.Entities;
 using FWork.Service.ApplicationService;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using FWork.Repository;
 using FWork.Repository.Enum;
 using FWork.Repository.Extensions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -131,6 +133,145 @@ public sealed class RecruitmentApiTests : IAsyncLifetime
         await Error(await client.GetAsync(company), HttpStatusCode.Forbidden, "ACCOUNT_LOCKED");
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("auth/logout", null)).StatusCode);
         await Error(await client.PostAsync("auth/refresh", null), HttpStatusCode.Unauthorized, "SESSION_EXPIRED");
+    }
+
+    [PostgresFact]
+    public async Task Identity_verification_keeps_real_numbers_out_and_allows_one_open_request()
+    {
+        const string url = "candidate/identity-verification";
+        const string realNumber = "001234567890";
+        using var admin = await Login("admin");
+        await Error(await admin.GetAsync(url), HttpStatusCode.Forbidden, "ROLE_REQUIRED");
+        using var candidate = await Login("ungvien2");
+        Assert.Equal("""{"status":"NOT_SUBMITTED","documentNumber":null,"rejectReason":null,"submittedAt":null}""",
+            (await Value(await candidate.GetAsync(url))).GetRawText());
+
+        // ST-04-02: số thật không vào database, cũng không vào log dù bật log chi tiết nhất.
+        var lines = new ApiStartupTests.LogLines();
+        await using (var verbose = factory.WithWebHostBuilder(host => host
+            .UseSetting("Logging:LogLevel:Default", "Trace")
+            .UseSetting("Logging:LogLevel:Microsoft.AspNetCore", "Trace")
+            .ConfigureLogging(logging => logging.AddProvider(lines))))
+        {
+            using var client = verbose.CreateClient(new() { BaseAddress = candidate.BaseAddress! });
+            client.DefaultRequestHeaders.Authorization = candidate.DefaultRequestHeaders.Authorization;
+            await Error(await client.PostAsJsonAsync(url, new { documentNumber = realNumber }),
+                HttpStatusCode.BadRequest, "VALIDATION_FAILED");
+        }
+        Assert.Contains(lines, line => line.Contains("with arguments"));
+        Assert.DoesNotContain(lines, line => line.Contains(realNumber));
+        var accountId = await db.Accounts.Where(a => a.Email == "ungvien2@example.com").Select(a => a.AccountId).SingleAsync();
+        Assert.False(await db.IdentityVerifications.AnyAsync(v => v.AccountId == accountId));
+
+        // Bấm gửi hai lần: yêu cầu đầu chưa lưu xong nên yêu cầu sau qua được bước kiểm tra, unique index phải chặn nó.
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var first = new IdentityVerification
+        {
+            IdentityVerificationId = Guid.NewGuid(), AccountId = accountId, DocumentNumber = "TEST-000001",
+            Status = VerificationStatus.PENDING, SubmittedAt = DateTimeOffset.UtcNow
+        };
+        db.IdentityVerifications.Add(first);
+        await db.SaveChangesAsync();
+        var second = candidate.PostAsJsonAsync(url, new { documentNumber = "TEST-000002" });
+        await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(1)));
+        await tx.CommitAsync();
+        await Error(await second, HttpStatusCode.Conflict, "INVALID_STATUS");
+
+        // ST-04-01, gửi lại sau khi bị từ chối.
+        first.Status = VerificationStatus.REJECTED;
+        first.RejectReason = "Gửi lại";
+        await db.SaveChangesAsync();
+        var sent = await candidate.PostAsJsonAsync(url, new { documentNumber = " TEST-000003 " });
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        var pending = await Value(sent);
+        Assert.Equal("PENDING", pending.GetProperty("status").GetString());
+        Assert.Equal("TEST-000003", pending.GetProperty("documentNumber").GetString());
+        Assert.Equal(JsonValueKind.Null, pending.GetProperty("rejectReason").ValueKind);
+        Assert.Equal(pending.GetRawText(), (await Value(await candidate.GetAsync(url))).GetRawText());
+    }
+
+    [PostgresFact]
+    public async Task Admin_opens_an_identity_with_a_trace_and_rejects_it_with_a_reason()
+    {
+        const string url = "candidate/identity-verification";
+        const string list = "admin/identity-verifications";
+        using var admin = await Login("admin");
+        using var first = await Login("tuyendung2");
+        using var candidate = await Login("ungvien2");
+        await Value(await first.PostAsJsonAsync(url, new { documentNumber = "TEST-000001" }));
+        await Value(await candidate.PostAsJsonAsync(url, new { documentNumber = "TEST-000002" }));
+
+        // Gửi trước đứng trước, không có số giấy tờ. Xem danh sách thì chưa ghi nhật ký.
+        var items = (await Value(await admin.GetAsync(list))).GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(["tuyendung2@example.com", "ungvien2@example.com"], items.Select(i => i.GetProperty("email").GetString()));
+        Assert.Equal(["identityVerificationId", "fullName", "email", "status", "submittedAt"], items[1].EnumerateObject().Select(p => p.Name));
+        Assert.False(await db.AccessLogs.AnyAsync());
+
+        var id = items[1].GetProperty("identityVerificationId").GetGuid();
+        var path = $"{list}/{id}";
+        Assert.Equal("TEST-000002", (await Value(await admin.GetAsync(path))).GetProperty("documentNumber").GetString());
+        var log = await db.AccessLogs.Include(l => l.Account).SingleAsync();
+        Assert.Equal(("admin@example.com", AccessLogResourceType.IDENTITY_VERIFICATION, id), (log.Account.Email, log.ResourceType, log.ResourceId));
+
+        // ST-26-03, ST-26-02.
+        await Error(await candidate.GetAsync(list), HttpStatusCode.Forbidden, "ROLE_REQUIRED");
+        await Error(await candidate.PostAsync($"{path}/approve", null), HttpStatusCode.Forbidden, "ROLE_REQUIRED");
+        await Error(await admin.PostAsJsonAsync($"{path}/reject", new { reason = " " }), HttpStatusCode.BadRequest, "VALIDATION_FAILED");
+        await Value(await admin.PostAsJsonAsync($"{path}/reject", new { reason = "Thiếu thông tin" }));
+        Assert.Equal("Thiếu thông tin", (await Value(await candidate.GetAsync(url))).GetProperty("rejectReason").GetString());
+        await Value(await candidate.PostAsJsonAsync(url, new { documentNumber = "TEST-000003" }));
+        await Error(await admin.GetAsync($"{list}/{Guid.NewGuid()}"), HttpStatusCode.NotFound, "IDENTITY_VERIFICATION_NOT_FOUND");
+    }
+
+    [PostgresFact]
+    public async Task Admin_approves_the_oldest_company_and_its_owner_sees_it_right_away()
+    {
+        const string list = "admin/companies";
+        using var admin = await Login("admin");
+        using var owner = await Login("tuyendung3");
+        using var newOwner = await Login("ungvien2");
+        await Value(await newOwner.PostAsJsonAsync("candidate/company", new { name = "Demo", taxCode = "MST-0004", address = "Huế" }));
+        var items = (await Value(await admin.GetAsync(list))).GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(["MST-0003", "MST-0004"], items.Select(i => i.GetProperty("taxCode").GetString()));
+        Assert.Equal(["companyId", "name", "taxCode", "status", "submittedAt"], items[0].EnumerateObject().Select(p => p.Name));
+        Assert.Equal(2, (await Value(await admin.GetAsync($"{list}?status=APPROVED"))).GetProperty("totalItems").GetInt32());
+
+        var path = $"{list}/{items[0].GetProperty("companyId").GetGuid()}";
+        var detail = await Value(await admin.GetAsync(path));
+        Assert.Equal(("MST-0003", "Vũ Thị G", "tuyendung3@example.com"), (detail.GetProperty("taxCode").GetString(),
+            detail.GetProperty("ownerName").GetString(), detail.GetProperty("ownerEmail").GetString()));
+
+        await Error(await owner.GetAsync(list), HttpStatusCode.Forbidden, "ROLE_REQUIRED");
+        await Error(await owner.PostAsync($"{path}/approve", null), HttpStatusCode.Forbidden, "ROLE_REQUIRED");
+        await Value(await admin.PostAsync($"{path}/approve", null));
+        Assert.Equal("APPROVED", (await Value(await owner.GetAsync("recruiter/company"))).GetProperty("status").GetString());
+        await Error(await admin.PostAsync($"{list}/{Guid.NewGuid()}/approve", null), HttpStatusCode.NotFound, "COMPANY_NOT_FOUND");
+    }
+
+    [PostgresFact]
+    public async Task An_admin_who_reviews_second_is_told_the_request_is_done()
+    {
+        using var admin = await Login("admin");
+        var company = await db.Companies.SingleAsync(c => c.Status == VerificationStatus.PENDING);
+        var identity = new IdentityVerification
+        {
+            IdentityVerificationId = Guid.NewGuid(), AccountId = company.OwnerAccountId, DocumentNumber = "TEST-000001",
+            Status = VerificationStatus.PENDING, SubmittedAt = DateTimeOffset.UtcNow
+        };
+        db.IdentityVerifications.Add(identity);
+        await db.SaveChangesAsync();
+
+        // Admin kia từ chối nhưng chưa lưu xong, nên hai yêu cầu duyệt phải chờ rồi đọc lại trạng thái.
+        await using var tx = await db.Database.BeginTransactionAsync();
+        company.Status = identity.Status = VerificationStatus.REJECTED;
+        await db.SaveChangesAsync();
+        var approvals = new[] { $"companies/{company.CompanyId}", $"identity-verifications/{identity.IdentityVerificationId}" }
+            .Select(path => admin.PostAsync($"admin/{path}/approve", null)).ToList();
+        await Task.WhenAny(Task.WhenAll(approvals), Task.Delay(TimeSpan.FromSeconds(1)));
+        await tx.CommitAsync();
+
+        foreach (var approval in approvals) await Error(await approval, HttpStatusCode.Conflict, "INVALID_STATUS");
+        Assert.False(await db.Notifications.AnyAsync());
     }
 
     [PostgresFact]

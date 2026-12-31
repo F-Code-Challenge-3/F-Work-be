@@ -167,7 +167,7 @@ public class ApiStartupTests(WebApplicationFactory<Program> factory) : IClassFix
         Assert.DoesNotContain(lines, line => line.Contains("secret-token"));
     }
 
-    private sealed class LogLines : ConcurrentQueue<string>, ILoggerProvider, ILogger
+    internal sealed class LogLines : ConcurrentQueue<string>, ILoggerProvider, ILogger
     {
         public ILogger CreateLogger(string categoryName) => this;
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
